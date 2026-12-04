@@ -15,6 +15,7 @@ npm install
 npm run dev      # Vite on localhost:5173
 npm run tunnel   # https URL for the phone (iOS needs https for the microphone)
 npm test
+npm run eval   # offline: key accuracy and false notes per setting, no browser
 npm run e2e    # headless check: plays a mock C minor tune as a fake mic, expects "C minor"
 ```
 
