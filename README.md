@@ -19,4 +19,6 @@ npm run e2e    # headless check: plays a mock C minor tune as a fake mic, expect
 ```
 
 `npm run e2e` needs Chromium for Playwright (`npx playwright install chromium` once).
-Try your own recording with `E2E_WAV=song.wav E2E_KEY="A minor" npm run e2e`.
+Try a key change under noise with `E2E_TUNE=c-minor-to-d-major E2E_SNR=0 npm run e2e`
+(`E2E_SNR` is music-to-pink-noise in dB), or your own recording with
+`E2E_WAV=song.wav E2E_KEY="A minor" npm run e2e`.
