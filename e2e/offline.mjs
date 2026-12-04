@@ -14,7 +14,7 @@ import { renderTune, SR } from "./tune.mjs";
 
 const server = await createServer({ server: { middlewareMode: true }, logLevel: "error" });
 const { findPeaks, magnitudeSpectrum } = await server.ssrLoadModule("/src/spectrum.ts");
-const { probabilityFromTops, semitoneTops, evidenceFromTops, contrastFromTops, PC_MIDI_LO, PC_MIDI_HI } =
+const { probabilityFromTops, semitoneTops, levelTops, PC_MIDI_LO, PC_MIDI_HI } =
   await server.ssrLoadModule("/src/pitch.ts");
 const { Sustain } = await server.ssrLoadModule("/src/sustain.ts");
 const { chroma, rankKeys } = await server.ssrLoadModule("/src/key.ts");
@@ -86,13 +86,9 @@ function slots(frames, cfg) {
     let p;
     if (!f.peaks) p = new Float32Array(12);
     else if (cfg.hybrid) {
-      // Shape from the graded relative measure, confidence from sustained prominence.
-      let rel = relativeTops(f.peaks);
+      let rel = levelTops(f.peaks);
       if (relSus) rel = relSus.push(f.t, rel);
-      p = evidenceFromTops(rel);
-      const max = Math.max(...p);
-      const conf = 1 - Math.exp(-contrastFromTops(tops) / cfg.scale);
-      for (let i = 0; i < 12; i++) p[i] = max > 0 ? (p[i] / max) * conf : 0;
+      p = probabilityFromTops(rel, tops);
     } else p = probabilityFromTops(tops, tops);
     const j = Math.floor(f.end / SLOT);
     out[j] ??= { sum: new Float32Array(12), n: 0 };
@@ -117,16 +113,12 @@ const noises = [
   noises[1].frames = framePeaks(r.samples);
 }
 
+const app = { hybrid: true, relHold: 200, minProm: 8, hold: 200, share: 0.75 };
 const configs = [
   { name: "old: relative, per frame", relative: true, hold: 0 },
-  { name: "old: relative, hold 200 75 %", relative: true, hold: 200, share: 0.75 },
-  { name: "per frame, prom ≥ 8", minProm: 8, hold: 0 },
-  { name: "hold 200 min, prom ≥ 8", minProm: 8, hold: 200, share: 1 },
-  { name: "hold 200 75 %, prom ≥ 8", minProm: 8, hold: 200, share: 0.75 },
-  { name: "hybrid, conf hold 200, /10", hybrid: true, minProm: 8, hold: 200, share: 0.75, scale: 10 },
-  { name: "hybrid, conf hold 200, /5", hybrid: true, minProm: 8, hold: 200, share: 0.75, scale: 5 },
-  { name: "hybrid, conf prom 6, /5", hybrid: true, minProm: 6, hold: 200, share: 0.75, scale: 5 },
-  { name: "hybrid + rel hold, /5 (app)", hybrid: true, relHold: 200, minProm: 8, hold: 200, share: 0.75, scale: 5 },
+  { name: "prominence only, per frame", minProm: 8, hold: 0 },
+  { name: "prominence, hold 200 75 %", minProm: 8, hold: 200, share: 0.75 },
+  { name: "app: levels × sustained prom", ...app },
 ];
 
 console.log("setting".padEnd(26), tunes.map((t) => t.label.padEnd(22)).join(""), noises.map((n) => n.label.padEnd(12)).join(""));
