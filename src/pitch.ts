@@ -1,0 +1,137 @@
+import type { Peak } from "./spectrum";
+
+export const NOTE_NAMES = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"];
+
+export function hzToMidi(hz: number, a4 = 440): number {
+  return 69 + 12 * Math.log2(hz / a4);
+}
+
+export function midiToName(midi: number): string {
+  const m = Math.round(midi);
+  return NOTE_NAMES[((m % 12) + 12) % 12] + (Math.floor(m / 12) - 1);
+}
+
+export interface PitchReading {
+  hz: number;
+  /** 0..1, how periodic the signal is (1 − YIN dip). */
+  clarity: number;
+}
+
+/**
+ * YIN fundamental-frequency estimate (de Cheveigné & Kawahara, 2002).
+ * Returns null when no period between fmin and fmax is clear enough.
+ */
+export function yin(
+  x: ArrayLike<number>,
+  sampleRate: number,
+  fmin = 38,
+  fmax = 330,
+  threshold = 0.15,
+): PitchReading | null {
+  const tauMax = Math.min(Math.floor(sampleRate / fmin), Math.floor(x.length / 2) - 1);
+  const tauMin = Math.max(2, Math.floor(sampleRate / fmax));
+  const w = x.length - tauMax - 1;
+  if (tauMin >= tauMax || w <= 0) return null;
+
+  // Cumulative-mean-normalized difference function.
+  const d = new Float32Array(tauMax + 2);
+  d[0] = 1;
+  let running = 0;
+  for (let tau = 1; tau <= tauMax + 1; tau++) {
+    let s = 0;
+    for (let i = 0; i < w; i++) {
+      const diff = x[i] - x[i + tau];
+      s += diff * diff;
+    }
+    running += s;
+    d[tau] = running > 0 ? (s * tau) / running : 1;
+  }
+
+  let tau = -1;
+  for (let t = tauMin; t <= tauMax; t++) {
+    if (d[t] < threshold) {
+      while (t + 1 <= tauMax && d[t + 1] < d[t]) t++;
+      tau = t;
+      break;
+    }
+  }
+  if (tau < 0) return null;
+
+  const a = d[tau - 1];
+  const b = d[tau];
+  const c = d[tau + 1];
+  const denom = a - 2 * b + c;
+  const shift = denom > 0 ? (0.5 * (a - c)) / denom : 0;
+  return { hz: sampleRate / (tau + shift), clarity: 1 - b };
+}
+
+function db(mag: number): number {
+  return 20 * Math.log10(mag);
+}
+
+/**
+ * Strength of each of the 12 pitch classes, 0..1. Each peak adds its level in
+ * dB above the quietest peak considered; the median of the 12 is then
+ * subtracted so the background that overtones spread over every class drops
+ * out and the notes actually played stand out.
+ */
+export function pitchClassProfile(peaks: Peak[], a4 = 440, fmin = 100, fmax = 4000): Float32Array {
+  const pcs = new Float32Array(12);
+  const used = peaks.filter((p) => p.hz >= fmin && p.hz <= fmax);
+  if (used.length === 0) return pcs;
+  const floorDb = Math.min(...used.map((p) => db(p.mag))) - 6;
+  for (const p of used) {
+    const pc = ((Math.round(hzToMidi(p.hz, a4)) % 12) + 12) % 12;
+    pcs[pc] += db(p.mag) - floorDb;
+  }
+  const median = [...pcs].sort((a, b) => a - b).slice(5, 7).reduce((a, b) => a + b) / 2;
+  let max = 0;
+  for (let i = 0; i < 12; i++) {
+    pcs[i] = Math.max(0, pcs[i] - median);
+    max = Math.max(max, pcs[i]);
+  }
+  if (max > 0) for (let i = 0; i < 12; i++) pcs[i] /= max;
+  return pcs;
+}
+
+/**
+ * Loudness per semitone from midiLo to midiHi (inclusive), 0..1, where
+ * −70 dBFS maps to 0 and −10 dBFS to 1. For the scrolling note view.
+ */
+export function semitoneLevels(peaks: Peak[], a4: number, midiLo: number, midiHi: number): Float32Array {
+  const rows = new Float32Array(midiHi - midiLo + 1);
+  for (const p of peaks) {
+    const row = Math.round(hzToMidi(p.hz, a4)) - midiLo;
+    if (row < 0 || row >= rows.length) continue;
+    const v = Math.min(1, Math.max(0, (db(p.mag) + 70) / 60));
+    if (v > rows[row]) rows[row] = v;
+  }
+  return rows;
+}
+
+/**
+ * Weighted vector sum of each peak's offset from the A=440 semitone grid,
+ * as a point on a circle (one turn = 100 cents). Sum these over time and
+ * pass to `centsFromVector` to get the band's tuning.
+ */
+export function tuningVector(peaks: Peak[], fmin = 80, fmax = 2000): { x: number; y: number } {
+  let x = 0;
+  let y = 0;
+  for (const p of peaks) {
+    if (p.hz < fmin || p.hz > fmax) continue;
+    const m = hzToMidi(p.hz);
+    const angle = 2 * Math.PI * (m - Math.round(m));
+    const w = Math.max(0, db(p.mag) + 80);
+    x += w * Math.cos(angle);
+    y += w * Math.sin(angle);
+  }
+  return { x, y };
+}
+
+export function centsFromVector(v: { x: number; y: number }): number {
+  return (Math.atan2(v.y, v.x) / (2 * Math.PI)) * 100;
+}
+
+export function a4FromCents(cents: number): number {
+  return 440 * Math.pow(2, cents / 1200);
+}

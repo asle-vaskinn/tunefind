@@ -9,12 +9,39 @@
   </head>
   <body>
     <main>
-      <h1>tunefind</h1>
-      <div class="meter" aria-hidden="true">
-        <div class="fill" id="fill"></div>
-        <div class="peak" id="peak"></div>
-      </div>
-      <p class="db"><span id="db">–∞</span> <small>dBFS</small></p>
+      <header>
+        <h1>tunefind</h1>
+        <span class="tuning">A4 = <b id="a4">440.0</b> Hz</span>
+      </header>
+
+      <section class="top">
+        <div class="meter" aria-hidden="true">
+          <div class="fill" id="fill"></div>
+          <div class="peak" id="peak"></div>
+        </div>
+        <div class="readouts">
+          <div class="card">
+            <div class="label">Lowest note</div>
+            <div class="note" id="lowNote">–</div>
+            <div class="sub"><span id="lowCents">&nbsp;</span> · <span id="lowHz">– Hz</span></div>
+          </div>
+          <div class="card">
+            <div class="label">Level</div>
+            <p class="db"><span id="db">–∞</span> <small>dBFS</small></p>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="label">Note strength</div>
+        <div class="pcs" id="pcs"></div>
+      </section>
+
+      <section class="card">
+        <div class="label">Notes over time <span class="hint">— red line: lowest note</span></div>
+        <canvas id="roll"></canvas>
+      </section>
+
       <button id="toggle" type="button">Start</button>
       <p class="status" id="status" role="status"></p>
     </main>
