@@ -74,7 +74,45 @@ export interface Peak {
   hz: number;
   /** Amplitude (0..1, like the input samples). */
   mag: number;
+  /** dB above the local noise floor (`spectralFloor`), or above the loudest bin − DYNAMIC_RANGE_DB if that is higher. */
+  prom: number;
 }
+
+/**
+ * The spectrum's noise floor in dB as a function of frequency: the median
+ * level of the bins in each third-octave band, interpolated between band
+ * centres on a log-frequency axis. A median ignores the few bins a tone
+ * occupies, so it follows the noise (car rumble, hiss) and not the notes.
+ */
+export function spectralFloor(mag: Float32Array, sampleRate: number): (hz: number) => number {
+  const binHz = sampleRate / (mag.length * 2);
+  const centres: number[] = [];
+  const levels: number[] = [];
+  for (let fc = 31.25; fc * 2 ** (1 / 6) < sampleRate / 2; fc *= 2 ** (1 / 3)) {
+    const lo = Math.max(1, Math.floor((fc * 2 ** (-1 / 6)) / binHz));
+    const hi = Math.min(mag.length - 1, Math.ceil((fc * 2 ** (1 / 6)) / binHz));
+    const band: number[] = [];
+    for (let k = lo; k <= hi; k++) band.push(20 * Math.log10(mag[k] + 1e-12));
+    band.sort((a, b) => a - b);
+    centres.push(Math.log2(fc));
+    levels.push(band[band.length >> 1]);
+  }
+  return (hz: number) => {
+    const x = Math.log2(hz);
+    if (x <= centres[0]) return levels[0];
+    if (x >= centres[centres.length - 1]) return levels[levels.length - 1];
+    const i = Math.floor((x - centres[0]) * 3);
+    const t = (x - centres[i]) / (centres[i + 1] - centres[i]);
+    return levels[i] + (levels[i + 1] - levels[i]) * t;
+  };
+}
+
+/**
+ * Prominence is measured against the local noise floor, but never against
+ * anything more than this far below the frame's loudest bin, so a clean
+ * signal with no noise floor doesn't make every faint overtone look huge.
+ */
+export const DYNAMIC_RANGE_DB = 60;
 
 /** Peaks quieter than this (−80 dBFS) are ignored. */
 const ABS_FLOOR = 1e-4;
@@ -88,7 +126,7 @@ export function findPeaks(
   sampleRate: number,
   fmin: number,
   fmax: number,
-  relFloor = 0.05,
+  relFloor = 0.001,
 ): Peak[] {
   const binHz = sampleRate / (mag.length * 2);
   const lo = Math.max(1, Math.ceil(fmin / binHz));
@@ -96,6 +134,8 @@ export function findPeaks(
   let max = 0;
   for (let k = lo; k <= hi; k++) if (mag[k] > max) max = mag[k];
   const floor = Math.max(ABS_FLOOR, max * relFloor);
+  const noise = spectralFloor(mag, sampleRate);
+  const lowest = 20 * Math.log10(max + 1e-12) - DYNAMIC_RANGE_DB;
   const peaks: Peak[] = [];
   for (let k = lo; k <= hi; k++) {
     const m = mag[k];
@@ -105,7 +145,9 @@ export function findPeaks(
     const c = Math.log(mag[k + 1] + 1e-12);
     const denom = a - 2 * b + c;
     const delta = denom < 0 ? (0.5 * (a - c)) / denom : 0;
-    peaks.push({ hz: (k + delta) * binHz, mag: Math.exp(b - 0.25 * (a - c) * delta) });
+    const hz = (k + delta) * binHz;
+    const amp = Math.exp(b - 0.25 * (a - c) * delta);
+    peaks.push({ hz, mag: amp, prom: 20 * Math.log10(amp) - Math.max(noise(hz), lowest) });
   }
   return peaks;
 }
