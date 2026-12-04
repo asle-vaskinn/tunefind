@@ -4,6 +4,7 @@
 //
 //   npm run e2e                                       C minor, faint room noise
 //   E2E_TUNE=c-minor-to-d-major E2E_SNR=0 npm run e2e  modulation, noise as loud as the music
+//   E2E_LEAD=0.3 ...                                   add a fast lead line (16ths), 30 % of it off key
 //   E2E_WAV=song.wav E2E_KEY="A minor" npm run e2e     your own recording
 //
 // First time on a new machine: npx playwright install chromium
@@ -26,12 +27,14 @@ if (wav) {
   sections = process.env.E2E_KEY ? [{ key: process.env.E2E_KEY, from: 0, to: Infinity }] : [];
 } else {
   const tune = process.env.E2E_TUNE ?? "c-minor";
-  const r = renderTune(tune, snr);
+  const lead = process.env.E2E_LEAD === undefined ? null : { offKey: Number(process.env.E2E_LEAD), perBeat: 4 };
+  const r = renderTune(tune, snr, lead);
   seconds = r.seconds;
   sections = r.sections.map((s, i) => ({ key: s.key, from: s.at, to: r.sections[i + 1]?.at ?? r.seconds }));
-  wav = join(dir, `${tune}${snr === null ? "" : `-snr${snr}`}.wav`);
+  wav = join(dir, `${tune}${snr === null ? "" : `-snr${snr}`}${lead ? `-lead${lead.offKey}` : ""}.wav`);
   writeFileSync(wav, toWav(r.samples));
   console.log(`Mock tune "${tune}", ${seconds.toFixed(1)} s, ${snr === null ? "faint room noise" : `pink noise at ${snr} dB SNR`}`);
+  if (r.lead) console.log(`  lead: ${r.lead.notes} sixteenth notes, ${r.lead.offKey} off key (${Math.round((100 * r.lead.offKey) / r.lead.notes)} %)`);
   r.sections.forEach((s) => console.log(`  ${s.at.toFixed(1).padStart(5)} s  ${s.key}: ${s.bars.join(" ")}`));
   console.log(`  ${wav}`);
 }

@@ -102,9 +102,11 @@ function pinkNoise(n, rand) {
 /**
  * Render a tune. `snrDb` sets pink noise relative to the music's RMS
  * (0 dB = noise as loud as the music); null for only faint room noise.
+ * `lead`, if given, adds a fast lead line on top: `perBeat` notes per beat,
+ * a share `offKey` (0..1) of them chromatic notes outside the section's scale.
  * Returns the samples and where each section starts, in seconds.
  */
-export function renderTune(name = "c-minor", snrDb = null) {
+export function renderTune(name = "c-minor", snrDb = null, lead = null) {
   const sections = TUNES[name];
   if (!sections) throw new Error(`Unknown tune ${name}; have ${Object.keys(TUNES).join(", ")}`);
   const totalBars = sections.reduce((n, s) => n + s.bars.length, 0);
@@ -114,6 +116,7 @@ export function renderTune(name = "c-minor", snrDb = null) {
   let mel = 72;
   let bar = 0;
   const starts = [];
+  const leadStats = { notes: 0, offKey: 0 };
   for (const section of sections) {
     starts.push({ key: section.key, at: bar * BAR, bars: section.bars });
     for (const name of section.bars) {
@@ -135,6 +138,26 @@ export function renderTune(name = "c-minor", snrDb = null) {
         mel = candidates[Math.floor(rand() * Math.min(2, candidates.length))];
         pluck(out, mel, t0 + (e * BEAT) / 2, BEAT / 2, 0.07, 6, 2);
       }
+      if (lead) {
+        // Fast lead: wanders by small steps; off-key notes are the nearest pitch outside the scale.
+        const count = 4 * lead.perBeat;
+        let leadMidi = 79;
+        for (let e = 0; e < count; e++) {
+          const offKey = rand() < lead.offKey;
+          const want = Math.max(74, Math.min(91, leadMidi + Math.round((rand() * 2 - 1) * 3)));
+          let m = want;
+          for (let d = 0; d < 12; d++) {
+            const up = want + d;
+            const down = want - d;
+            if (scale.includes(up % 12) !== offKey) { m = up; break; }
+            if (scale.includes(down % 12) !== offKey) { m = down; break; }
+          }
+          leadMidi = m;
+          leadStats.notes++;
+          if (offKey) leadStats.offKey++;
+          pluck(out, m, t0 + (e * BEAT) / lead.perBeat, BEAT / lead.perBeat, 0.11, 6, 3);
+        }
+      }
       bar++;
     }
   }
@@ -146,7 +169,7 @@ export function renderTune(name = "c-minor", snrDb = null) {
     const level = music / 10 ** (snrDb / 20);
     for (let i = 0; i < out.length; i++) out[i] += level * noise[i];
   }
-  return { samples: out, sections: starts, seconds: out.length / SR };
+  return { samples: out, sections: starts, seconds: out.length / SR, lead: lead ? leadStats : null };
 }
 
 export function toWav(samples) {
