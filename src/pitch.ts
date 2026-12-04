@@ -70,12 +70,12 @@ function db(mag: number): number {
 }
 
 /**
- * Strength of each of the 12 pitch classes, 0..1. Each peak adds its level in
+ * Evidence for each of the 12 pitch classes, in dB. Each peak adds its level in
  * dB above the quietest peak considered; the median of the 12 is then
  * subtracted so the background that overtones spread over every class drops
- * out and the notes actually played stand out.
+ * out and the notes actually played stand out. Never negative.
  */
-export function pitchClassProfile(peaks: Peak[], a4 = 440, fmin = 100, fmax = 4000): Float32Array {
+export function pitchClassEvidence(peaks: Peak[], a4 = 440, fmin = 100, fmax = 4000): Float32Array {
   const pcs = new Float32Array(12);
   const used = peaks.filter((p) => p.hz >= fmin && p.hz <= fmax);
   if (used.length === 0) return pcs;
@@ -85,13 +85,63 @@ export function pitchClassProfile(peaks: Peak[], a4 = 440, fmin = 100, fmax = 40
     pcs[pc] += db(p.mag) - floorDb;
   }
   const median = [...pcs].sort((a, b) => a - b).slice(5, 7).reduce((a, b) => a + b) / 2;
-  let max = 0;
-  for (let i = 0; i < 12; i++) {
-    pcs[i] = Math.max(0, pcs[i] - median);
-    max = Math.max(max, pcs[i]);
-  }
+  for (let i = 0; i < 12; i++) pcs[i] = Math.max(0, pcs[i] - median);
+  return pcs;
+}
+
+/** Strength of each of the 12 pitch classes, 0..1, scaled so the strongest is 1. */
+export function pitchClassProfile(peaks: Peak[], a4 = 440, fmin = 100, fmax = 4000): Float32Array {
+  const pcs = pitchClassEvidence(peaks, a4, fmin, fmax);
+  const max = Math.max(...pcs);
   if (max > 0) for (let i = 0; i < 12; i++) pcs[i] /= max;
   return pcs;
+}
+
+/**
+ * How tonal a frame is, in dB: how far the loudest pitch class stands above
+ * the quieter classes (lower quartile), taking the single loudest peak in each class. Broadband
+ * noise puts similar peaks in every class and scores near 0; a played note
+ * stands tens of dB above the rest.
+ */
+export function tonalContrast(peaks: Peak[], fmin = 100, fmax = 4000): number {
+  const used = peaks.filter((p) => p.hz >= fmin && p.hz <= fmax);
+  if (used.length === 0) return 0;
+  const levels = used.map((p) => db(p.mag));
+  const top = new Array<number>(12).fill(Math.min(...levels) - 6);
+  used.forEach((p, i) => {
+    const pc = ((Math.round(hzToMidi(p.hz)) % 12) + 12) % 12;
+    top[pc] = Math.max(top[pc], levels[i]);
+  });
+  const sorted = [...top].sort((a, b) => a - b);
+  // A chord with overtones fills half the classes, so compare with the lower quartile.
+  return sorted[11] - sorted[3];
+}
+
+/** Tonal contrast (dB) that gives a confidence of 1 − 1/e ≈ 0.63. */
+export const CONTRAST_SCALE_DB = 10;
+
+/**
+ * Probability, 0..1, that each pitch class is part of the sound in this frame:
+ * the relative strength from `pitchClassProfile`, scaled by a confidence that
+ * the frame holds notes at all, 1 − exp(−tonalContrast / scale). So noise
+ * reads low everywhere instead of being stretched to 1. A heuristic, not a
+ * calibrated probability. A lowest note from YIN (`low`) raises its pitch
+ * class to at least its clarity.
+ */
+export function pitchClassProbability(
+  peaks: Peak[],
+  a4 = 440,
+  low: { midi: number; clarity: number } | null = null,
+  scaleDb = CONTRAST_SCALE_DB,
+): Float32Array {
+  const p = pitchClassProfile(peaks, a4);
+  const confidence = 1 - Math.exp(-tonalContrast(peaks) / scaleDb);
+  for (let i = 0; i < 12; i++) p[i] *= confidence;
+  if (low) {
+    const pc = ((Math.round(low.midi) % 12) + 12) % 12;
+    p[pc] = Math.max(p[pc], low.clarity);
+  }
+  return p;
 }
 
 /**

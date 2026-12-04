@@ -5,13 +5,16 @@ import {
   centsFromVector,
   hzToMidi,
   midiToName,
+  pitchClassProbability,
   pitchClassProfile,
   semitoneLevels,
   tuningVector,
   yin,
 } from "./pitch";
+import { RAMP_GRADIENT, WindowView, type Frame } from "./heatmap";
 import { Roll } from "./roll";
 import { findPeaks, magnitudeSpectrum } from "./spectrum";
+import { NoteWindow, PCS, SLOT_MS, SLOTS } from "./window";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const fill = $<HTMLDivElement>("fill");
@@ -24,6 +27,20 @@ const lowHz = $<HTMLSpanElement>("lowHz");
 const button = $<HTMLButtonElement>("toggle");
 const status = $<HTMLParagraphElement>("status");
 const roll = new Roll($<HTMLCanvasElement>("roll"), 28, 88); // E1..E6
+const noteWindow = new NoteWindow(SLOTS, SLOT_MS);
+const heat = new WindowView($<HTMLCanvasElement>("heat"), SLOTS, SLOT_MS / 1000);
+const heatTip = $<HTMLDivElement>("heatTip");
+const freezeBtn = $<HTMLButtonElement>("freeze");
+const saveBtn = $<HTMLButtonElement>("save");
+$("ramp").style.background = RAMP_GRADIENT;
+
+/** A still copy of the window, shown and saved while frozen. */
+interface Snapshot extends Frame {
+  a4: number;
+  at: Date;
+}
+let frozen: Snapshot | null = null;
+let liveA4 = 440;
 
 const pcBars = NOTE_NAMES.map((name) => {
   const pc = document.createElement("div");
@@ -69,6 +86,42 @@ function resetReadouts() {
   roll.clear();
 }
 
+function snapshot(): Snapshot {
+  return { matrix: noteWindow.matrix(), current: null, progress: 0, a4: liveA4, at: new Date() };
+}
+
+function setFrozen(on: boolean) {
+  frozen = on ? snapshot() : null;
+  freezeBtn.setAttribute("aria-pressed", String(on));
+  freezeBtn.textContent = on ? "Live" : "Freeze";
+  if (frozen) heat.draw(frozen);
+}
+
+/** Download the window (frozen copy, or the live one) as JSON: 120 slots × 12 probabilities. */
+function save() {
+  const snap = frozen ?? snapshot();
+  const probabilities: number[][] = [];
+  for (let j = 0; j < SLOTS; j++) {
+    probabilities.push(Array.from(snap.matrix.subarray(j * PCS, j * PCS + PCS), (v) => Math.round(v * 1000) / 1000));
+  }
+  const data = {
+    format: "tunefind-window/1",
+    capturedAt: snap.at.toISOString(),
+    slotSeconds: SLOT_MS / 1000,
+    slots: SLOTS,
+    a4: Math.round(snap.a4 * 10) / 10,
+    pitchClasses: NOTE_NAMES,
+    order: "probabilities[slot][pitchClass], slot 0 = oldest (30 s ago), last = newest",
+    probabilities,
+  };
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: "application/json" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `tunefind-${snap.at.toISOString().replace(/[:.]/g, "-")}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 async function start() {
   if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
     setStatus("Microphone needs HTTPS. Open the tunnel URL, not the LAN IP.", true);
@@ -89,6 +142,12 @@ async function start() {
     );
     return;
   }
+
+  noteWindow.clear();
+  setFrozen(false);
+  heat.clear();
+  freezeBtn.disabled = false;
+  saveBtn.disabled = false;
 
   ctx = new AudioContext();
   await ctx.resume();
@@ -137,9 +196,10 @@ async function start() {
 
     const loud = db > GATE_DB;
     let levels: Float32Array | null = null;
+    let peaks: ReturnType<typeof findPeaks> = [];
     const nextPcs = new Float32Array(12);
     if (loud) {
-      const peaks = findPeaks(magnitudeSpectrum(buf), sr, 38, 4000);
+      peaks = findPeaks(magnitudeSpectrum(buf), sr, 38, 4000);
       const v = tuningVector(peaks);
       tuning = { x: tuning.x * TUNING_DECAY + v.x, y: tuning.y * TUNING_DECAY + v.y };
       if (Math.hypot(tuning.x, tuning.y) > 500) a4 = a4FromCents(centsFromVector(tuning));
@@ -151,6 +211,7 @@ async function start() {
       pcBars[i].style.height = `${pcs[i] * 100}%`;
     }
     a4Text.textContent = a4.toFixed(1);
+    liveA4 = a4;
 
     // Lowest note: YIN on the low band, shown once it holds for a few frames.
     lowAnalyser.getFloatTimeDomainData(lowBuf);
@@ -169,6 +230,11 @@ async function start() {
       candidateFrames = 0;
     }
     if (shown && now - shownAt > LOW_HOLD_MS) shown = null;
+
+    // Data window: this frame's probability per pitch class, into the current 0.25 s slot.
+    const low = reading && reading.clarity >= LOW_MIN_CLARITY ? { midi: hzToMidi(reading.hz, a4), clarity: reading.clarity } : null;
+    noteWindow.add(now, loud ? pitchClassProbability(peaks, a4, low) : null);
+    if (!frozen) heat.draw({ matrix: noteWindow.matrix(), current: noteWindow.current(), progress: noteWindow.progress(now) });
 
     if (shown) {
       const c = Math.round((hzToMidi(shown.hz, a4) - shown.midi) * 100);
@@ -206,4 +272,24 @@ button.addEventListener("click", () => {
   (ctx ? stop() : start()).finally(() => (button.disabled = false));
 });
 
+freezeBtn.addEventListener("click", () => setFrozen(!frozen));
+saveBtn.addEventListener("click", save);
+
+function showTip(e: PointerEvent) {
+  const r = heat.canvas.getBoundingClientRect();
+  const cell = heat.cellAt(e.clientX - r.left, e.clientY - r.top);
+  if (!cell) {
+    heatTip.hidden = true;
+    return;
+  }
+  heatTip.hidden = false;
+  heatTip.textContent = `${NOTE_NAMES[cell.pc]} · ${cell.ageSec.toFixed(1)} s ago · ${Math.round(cell.value * 100)} %`;
+  heatTip.style.left = `${e.clientX - r.left}px`;
+  heatTip.style.top = `${e.clientY - r.top}px`;
+}
+heat.canvas.addEventListener("pointermove", showTip);
+heat.canvas.addEventListener("pointerdown", showTip);
+heat.canvas.addEventListener("pointerleave", () => (heatTip.hidden = true));
+
 new ResizeObserver(() => roll.resize()).observe($("roll"));
+new ResizeObserver(() => heat.resize()).observe(heat.canvas);

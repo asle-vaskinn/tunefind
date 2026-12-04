@@ -33,6 +33,21 @@
       </section>
 
       <section class="card">
+        <div class="label">Data window <span class="hint">— probability per note, 0.25 s slots, last 30 s</span></div>
+        <div class="heat-wrap">
+          <canvas id="heat"></canvas>
+          <div class="tip" id="heatTip" hidden></div>
+        </div>
+        <div class="heat-foot">
+          <div class="legend"><span>0</span><div class="ramp" id="ramp"></div><span>1</span></div>
+          <div class="actions">
+            <button class="small" id="freeze" type="button" disabled>Freeze</button>
+            <button class="small" id="save" type="button" disabled>Save JSON</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
         <div class="label">Note strength</div>
         <div class="pcs" id="pcs"></div>
       </section>
