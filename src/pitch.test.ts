@@ -4,7 +4,9 @@ import {
   centsFromVector,
   hzToMidi,
   midiToName,
+  pitchClassProbability,
   pitchClassProfile,
+  tonalContrast,
   tuningVector,
   yin,
 } from "./pitch";
@@ -82,6 +84,36 @@ describe("pitchClassProfile", () => {
     const x = tone([midiHz(57), midiHz(60), midiHz(64)], sr, 8192);
     const pcs = pitchClassProfile(findPeaks(magnitudeSpectrum(x), sr, 38, 4000));
     expect(strongest(pcs, 3)).toEqual([0, 4, 9]);
+  });
+});
+
+describe("pitchClassProbability", () => {
+  const sr = 48000;
+  let seed = 1;
+  const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
+  const peaksOf = (x: Float32Array) => findPeaks(magnitudeSpectrum(x), sr, 38, 4000);
+
+  it("is high for the notes of a chord and low for the others", () => {
+    const p = pitchClassProbability(peaksOf(tone([midiHz(60), midiHz(64), midiHz(67)], sr, 8192)));
+    for (const pc of [0, 4, 7]) expect(p[pc]).toBeGreaterThan(0.75);
+    for (const pc of [1, 3, 5, 6, 10]) expect(p[pc]).toBeLessThan(0.1);
+  });
+
+  it("stays low everywhere for broadband noise", () => {
+    const noise = Float32Array.from({ length: 8192 }, () => 0.05 * rand());
+    expect(tonalContrast(peaksOf(noise))).toBeLessThan(5);
+    expect(Math.max(...pitchClassProbability(peaksOf(noise)))).toBeLessThan(0.3);
+  });
+
+  it("still finds a note through noise", () => {
+    const x = tone([midiHz(57)], sr, 8192).map((v) => v + 0.05 * rand());
+    expect(pitchClassProbability(peaksOf(x))[9]).toBeGreaterThan(0.75);
+  });
+
+  it("raises the lowest note's pitch class to its clarity", () => {
+    const p = pitchClassProbability([], 440, { midi: 28, clarity: 0.9 });
+    expect(p[4]).toBeCloseTo(0.9);
+    expect(p.reduce((a, b) => a + b)).toBeCloseTo(0.9);
   });
 });
 
