@@ -69,20 +69,36 @@ function db(mag: number): number {
   return 20 * Math.log10(mag);
 }
 
+/** Semitone range for pitch-class evidence: whole octaves, C3 to B7 (≈ 127–4070 Hz). */
+export const PC_MIDI_LO = 48;
+export const PC_MIDI_HI = 107;
+
 /**
- * Evidence for each of the 12 pitch classes, in dB. Each peak adds its level in
- * dB above the quietest peak considered; the median of the 12 is then
+ * Evidence for each of the 12 pitch classes, in dB. Each semitone from
+ * `midiLo` to `midiHi` (whole octaves) contributes its loudest peak's level
+ * in dB above the quietest peak considered; the median of the 12 is then
  * subtracted so the background that overtones spread over every class drops
  * out and the notes actually played stand out. Never negative.
+ *
+ * One value per semitone, not one per peak: higher semitones span more FFT
+ * bins and so catch more noise peaks, which would otherwise bias noisy sound
+ * towards A, B♭ and B.
  */
-export function pitchClassEvidence(peaks: Peak[], a4 = 440, fmin = 100, fmax = 4000): Float32Array {
+export function pitchClassEvidence(peaks: Peak[], a4 = 440, midiLo = PC_MIDI_LO, midiHi = PC_MIDI_HI): Float32Array {
   const pcs = new Float32Array(12);
-  const used = peaks.filter((p) => p.hz >= fmin && p.hz <= fmax);
-  if (used.length === 0) return pcs;
-  const floorDb = Math.min(...used.map((p) => db(p.mag))) - 6;
-  for (const p of used) {
-    const pc = ((Math.round(hzToMidi(p.hz, a4)) % 12) + 12) % 12;
-    pcs[pc] += db(p.mag) - floorDb;
+  const top = new Float32Array(midiHi - midiLo + 1).fill(-Infinity);
+  let floorDb = Infinity;
+  for (const p of peaks) {
+    const k = Math.round(hzToMidi(p.hz, a4)) - midiLo;
+    if (k < 0 || k >= top.length) continue;
+    const d = db(p.mag);
+    if (d > top[k]) top[k] = d;
+    if (d < floorDb) floorDb = d;
+  }
+  if (!Number.isFinite(floorDb)) return pcs;
+  floorDb -= 6;
+  for (let k = 0; k < top.length; k++) {
+    if (top[k] > floorDb) pcs[(midiLo + k) % 12] += top[k] - floorDb;
   }
   const median = [...pcs].sort((a, b) => a - b).slice(5, 7).reduce((a, b) => a + b) / 2;
   for (let i = 0; i < 12; i++) pcs[i] = Math.max(0, pcs[i] - median);
@@ -90,8 +106,8 @@ export function pitchClassEvidence(peaks: Peak[], a4 = 440, fmin = 100, fmax = 4
 }
 
 /** Strength of each of the 12 pitch classes, 0..1, scaled so the strongest is 1. */
-export function pitchClassProfile(peaks: Peak[], a4 = 440, fmin = 100, fmax = 4000): Float32Array {
-  const pcs = pitchClassEvidence(peaks, a4, fmin, fmax);
+export function pitchClassProfile(peaks: Peak[], a4 = 440): Float32Array {
+  const pcs = pitchClassEvidence(peaks, a4);
   const max = Math.max(...pcs);
   if (max > 0) for (let i = 0; i < 12; i++) pcs[i] /= max;
   return pcs;

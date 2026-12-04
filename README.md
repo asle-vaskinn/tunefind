@@ -15,4 +15,11 @@ npm install
 npm run dev      # Vite on localhost:5173
 npm run tunnel   # https URL for the phone (iOS needs https for the microphone)
 npm test
+npm run e2e    # headless check: plays a mock C minor tune as a fake mic, expects "C minor"
 ```
+
+`npm run e2e` needs Chromium for Playwright (`npx playwright install chromium` once).
+Try a key change under noise with `E2E_TUNE=c-minor-to-d-major E2E_SNR=0 npm run e2e`
+(`E2E_SNR` is music-to-pink-noise in dB; `E2E_LEAD=0.3` adds a fast lead, 30 % off key),
+or your own recording with
+`E2E_WAV=song.wav E2E_KEY="A minor" npm run e2e`.
