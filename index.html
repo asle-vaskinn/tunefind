@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b0d10" />
+    <title>tunefind</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <main>
+      <h1>tunefind</h1>
+      <div class="meter" aria-hidden="true">
+        <div class="fill" id="fill"></div>
+        <div class="peak" id="peak"></div>
+      </div>
+      <p class="db"><span id="db">–∞</span> <small>dBFS</small></p>
+      <button id="toggle" type="button">Start</button>
+      <p class="status" id="status" role="status"></p>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
