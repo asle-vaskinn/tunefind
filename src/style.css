@@ -8,7 +8,7 @@
   --mid: #f5c542;
   --high: #ff5a52;
   --accent: #6ab0ff;
-  --meter-h: 196px;
+  --meter-h: 92px;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
@@ -31,8 +31,6 @@ h1 { margin: 0; font-size: 20px; font-weight: 600; color: var(--muted); letter-s
 .top { display: flex; gap: 12px; }
 .readouts { flex: 1; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .readouts .card { flex: 1; }
-.note { font-size: 48px; font-weight: 700; line-height: 1.05; font-variant-numeric: tabular-nums; }
-.sub { color: var(--muted); font-variant-numeric: tabular-nums; }
 
 .meter {
   position: relative; width: 56px; height: var(--meter-h); flex: none;
@@ -47,11 +45,6 @@ h1 { margin: 0; font-size: 20px; font-weight: 600; color: var(--muted); letter-s
 .db { margin: 0; font-size: 32px; font-variant-numeric: tabular-nums; font-weight: 600; }
 .db small { font-size: 14px; color: var(--muted); font-weight: 400; }
 
-.pcs { display: grid; grid-template-columns: repeat(12, 1fr); gap: 4px; }
-.pc { display: flex; flex-direction: column; align-items: center; gap: 4px; }
-.pc .bar { position: relative; width: 100%; height: 88px; background: var(--track); border-radius: 4px; overflow: hidden; }
-.pc .bar div { position: absolute; left: 0; right: 0; bottom: 0; height: 0%; background: var(--accent); border-radius: 4px; }
-.pc span { font-size: 12px; color: var(--muted); }
 
 .roll-wrap { position: relative; }
 #roll { display: block; width: 100%; height: 260px; border-radius: 8px; background: #07090b; }
