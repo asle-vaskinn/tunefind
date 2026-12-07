@@ -69,23 +69,34 @@ function updateScales(matrix: Float32Array) {
   renderScales();
 }
 
+/** Buttons are rebuilt only when the list of scales changes, so a tap never lands on a button being replaced. */
 function renderScales() {
   const selected = scales.find((s) => s.name === pinned) ?? scales[0] ?? null;
-  scalesEl.replaceChildren(
-    ...scales.map((s) => {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = `scale${s === selected ? " selected" : ""}`;
-      b.setAttribute("aria-pressed", String(s.name === pinned));
-      b.innerHTML = `<span>${s.name}</span><small>${Math.round((100 * Math.max(0, s.score)) / MAX_SCORE)} %</small>`;
-      b.addEventListener("click", () => {
-        pinned = pinned === s.name ? null : s.name;
-        renderScales();
-      });
-      return b;
-    }),
-  );
-  if (!scales.length) scalesEl.innerHTML = `<span class="hint">Scales show once notes are heard</span>`;
+  const names = scales.map((s) => s.name).join("|");
+  if (scalesEl.dataset.names !== names) {
+    scalesEl.dataset.names = names;
+    scalesEl.replaceChildren(
+      ...scales.map((s) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "scale";
+        b.dataset.name = s.name;
+        b.innerHTML = `<span>${s.name}</span><small></small>`;
+        b.addEventListener("click", () => {
+          pinned = pinned === s.name ? null : s.name;
+          renderScales();
+        });
+        return b;
+      }),
+    );
+    if (!scales.length) scalesEl.innerHTML = `<span class="hint">Scales show once notes are heard</span>`;
+  }
+  scales.forEach((s, i) => {
+    const b = scalesEl.children[i] as HTMLButtonElement;
+    b.classList.toggle("selected", s === selected);
+    b.setAttribute("aria-pressed", String(s.name === pinned));
+    b.querySelector("small")!.textContent = `${Math.round((100 * Math.max(0, s.score)) / MAX_SCORE)} %`;
+  });
   roll.setScale(selected && { pcs: selected.pcs, tonic: selected.tonic });
 }
 
