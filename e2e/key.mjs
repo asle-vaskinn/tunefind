@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { createServer } from "vite";
+import { essentiaKey, readWav } from "./essentia-key.mjs";
 import { renderTune, toWav } from "./tune.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "tunefind-e2e-"));
@@ -77,6 +78,12 @@ try {
   // Slot j covers audio time [start + j·slot, start + (j+1)·slot).
   const start = Math.max(0, listenMs / 1000) - n * slotSec;
   const keyOver = (j0, j1) => rankKeys(chroma(data.probabilities.slice(Math.max(0, j0), j1).flat()));
+  // Essentia's key over the same audio time as slots j0..j1, straight from the WAV.
+  const audio = readWav(wav);
+  const essentiaOver = (j0, j1) => {
+    const at = (j) => Math.max(0, Math.round((start + j * slotSec) * audio.sampleRate));
+    return essentiaKey(audio.samples.subarray(at(Math.max(0, j0)), at(j1)), audio.sampleRate);
+  };
   const filled = data.probabilities.filter((s) => s.some((v) => v > 0)).length;
   console.log(`Window: ${n} slots × 12, ${filled} with sound, A4 = ${data.a4} Hz`);
   console.log(`  ${jsonPath}\n  ${shot}`);
@@ -86,8 +93,12 @@ try {
   const span = Math.round(8 / slotSec);
   for (let j = span; j <= n; j += Math.round(2 / slotSec)) {
     const [best, next] = keyOver(j - span, j);
+    const e = essentiaOver(j - span, j);
     const t = start + j * slotSec;
-    console.log(`  at ${t.toFixed(1).padStart(5)} s  ${best.name.padEnd(9)} ${best.score.toFixed(2)}   (next ${next.name} ${next.score.toFixed(2)})`);
+    console.log(
+      `  at ${t.toFixed(1).padStart(5)} s  ${best.name.padEnd(9)} ${best.score.toFixed(2)}   (next ${next.name.padEnd(9)} ${next.score.toFixed(2)})` +
+        `   essentia: ${e.name.padEnd(9)} ${e.strength.toFixed(2)}${e.name === best.name ? "" : "  ≠"}`,
+    );
   }
 
   if (filled < n * 0.8) {
@@ -104,11 +115,14 @@ try {
     }
     const ranked = keyOver(j0, j1);
     const ok = ranked[0].name === s.key;
+    // Essentia is a second opinion only: it does not decide PASS or FAIL.
+    const e = essentiaOver(j0, j1);
     const from = (start + j0 * slotSec).toFixed(1);
     const to = (start + j1 * slotSec).toFixed(1);
     console.log(
       `${ok ? "PASS" : "FAIL"}: ${from}–${to} s expected ${s.key}, found ${ranked[0].name} ${ranked[0].score.toFixed(2)}` +
-        ` (next ${ranked[1].name} ${ranked[1].score.toFixed(2)})`,
+        ` (next ${ranked[1].name} ${ranked[1].score.toFixed(2)})` +
+        ` · essentia ${e.name === s.key ? "agrees" : "differs"}: ${e.name} ${e.strength.toFixed(2)}`,
     );
     failed ||= !ok;
   }

@@ -18,6 +18,10 @@ npm test
 npm run e2e    # headless check: plays a mock C minor tune as a fake mic, expects "C minor"
 ```
 
+Each key line also shows a second opinion from [essentia.js](https://mtg.github.io/essentia.js/)
+(`KeyExtractor`, run on the same stretch of the WAV), marked `≠` where it differs from ours.
+Only our own key finder decides PASS or FAIL.
+
 `npm run e2e` needs Chromium for Playwright (`npx playwright install chromium` once).
 Try a key change under noise with `E2E_TUNE=c-minor-to-d-major E2E_SNR=0 npm run e2e`
 (`E2E_SNR` is music-to-pink-noise in dB; `E2E_LEAD=0.3` adds a fast lead, 30 % off key),
