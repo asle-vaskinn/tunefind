@@ -13,7 +13,7 @@ import {
 } from "./pitch";
 import { RAMP_GRADIENT, WindowView, type Frame } from "./heatmap";
 import { chroma } from "./key";
-import { MAX_SCORE, rankScales, type ScaleFit } from "./scale";
+import { MAX_SCORE, SCALE_TYPES, rankScales, type ScaleFit } from "./scale";
 import { Roll } from "./roll";
 import { findPeaks, magnitudeSpectrum } from "./spectrum";
 import { NoteWindow, PCS, SLOT_MS, SLOTS } from "./window";
@@ -53,50 +53,73 @@ const pcBars = NOTE_NAMES.map((name) => {
   return pc.querySelector(".bar div") as HTMLDivElement;
 });
 
-const SCALES_SHOWN = 8;
 const SCALES_EVERY_MS = 1000;
-/** Scales that fit the window best, the one tapped to keep (null: follow the best), and when they were ranked. */
+/** Fit relative to the best is raised to this power, so the top few cells light up and the rest fade. */
+const GRID_CONTRAST = 8;
+/** Scales ranked over the window, the one tapped to keep (null: follow the best), and when they were ranked. */
 let scales: ScaleFit[] = [];
 let pinned: string | null = null;
 let scalesAt = -Infinity;
 
-/** Rank scales over a window and show the best ones; the pinned scale stays in the list. */
+/** The grid is built once: rows are tonics, columns scale types. Only numbers and colours change. */
+const cells = new Map<string, HTMLButtonElement>();
+scalesEl.append(document.createElement("span"));
+for (const t of SCALE_TYPES) {
+  const col = document.createElement("span");
+  col.className = "col";
+  col.textContent = t.short;
+  col.title = t.name;
+  scalesEl.append(col);
+}
+NOTE_NAMES.forEach((tonic) => {
+  const row = document.createElement("span");
+  row.className = "row";
+  row.textContent = tonic;
+  scalesEl.append(row);
+  for (const t of SCALE_TYPES) {
+    const name = `${tonic} ${t.name}`;
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "cell";
+    b.setAttribute("aria-label", name);
+    b.title = name;
+    b.textContent = "–";
+    b.addEventListener("click", () => {
+      pinned = pinned === name ? null : name;
+      renderScales();
+    });
+    cells.set(name, b);
+    scalesEl.append(b);
+  }
+});
+
 function updateScales(matrix: Float32Array) {
-  const ranked = rankScales(chroma(matrix));
-  scales = ranked.slice(0, SCALES_SHOWN);
-  const keep = pinned && ranked.find((s) => s.name === pinned);
-  if (keep && !scales.includes(keep)) scales.push(keep);
+  scales = rankScales(chroma(matrix));
   renderScales();
 }
 
-/** Buttons are rebuilt only when the list of scales changes, so a tap never lands on a button being replaced. */
 function renderScales() {
-  const selected = scales.find((s) => s.name === pinned) ?? scales[0] ?? null;
-  const names = scales.map((s) => s.name).join("|");
-  if (scalesEl.dataset.names !== names) {
-    scalesEl.dataset.names = names;
-    scalesEl.replaceChildren(
-      ...scales.map((s) => {
-        const b = document.createElement("button");
-        b.type = "button";
-        b.className = "scale";
-        b.dataset.name = s.name;
-        b.innerHTML = `<span>${s.name}</span><small></small>`;
-        b.addEventListener("click", () => {
-          pinned = pinned === s.name ? null : s.name;
-          renderScales();
-        });
-        return b;
-      }),
-    );
-    if (!scales.length) scalesEl.innerHTML = `<span class="hint">Scales show once notes are heard</span>`;
+  const best = scales[0];
+  const selected = scales.find((s) => s.name === pinned) ?? best ?? null;
+  for (const [name, b] of cells) {
+    b.setAttribute("aria-pressed", String(name === pinned));
+    if (!best) {
+      b.textContent = "–";
+      b.style.setProperty("--a", "0");
+      b.classList.remove("lit", "warm");
+      b.classList.remove("selected");
+    }
   }
-  scales.forEach((s, i) => {
-    const b = scalesEl.children[i] as HTMLButtonElement;
+  for (const s of scales) {
+    const b = cells.get(s.name)!;
+    b.textContent = String(Math.round((100 * Math.max(0, s.score)) / MAX_SCORE));
+    const rel = best.score > 0 ? Math.max(0, s.score) / best.score : 0;
+    const glow = rel ** GRID_CONTRAST;
+    b.style.setProperty("--a", glow.toFixed(3));
+    b.classList.toggle("lit", glow >= 0.6);
+    b.classList.toggle("warm", glow >= 0.15 && glow < 0.6);
     b.classList.toggle("selected", s === selected);
-    b.setAttribute("aria-pressed", String(s.name === pinned));
-    b.querySelector("small")!.textContent = `${Math.round((100 * Math.max(0, s.score)) / MAX_SCORE)} %`;
-  });
+  }
   roll.setScale(selected && { pcs: selected.pcs, tonic: selected.tonic });
 }
 

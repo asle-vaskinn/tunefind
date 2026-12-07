@@ -54,7 +54,8 @@
 
       <section class="card">
         <div class="label">Notes over time <span class="hint">— red line: lowest note · red notes: outside the scale</span></div>
-        <div class="scales" id="scales" role="group" aria-label="Scales that fit the last 30 s"><span class="hint">Scales show once notes are heard</span></div>
+        <div class="grid-hint">Scale fit over the last 30 s, % · tap a cell to keep its lanes</div>
+        <div class="scales" id="scales" role="grid" aria-label="Scale fit: keys by scale type"></div>
         <div class="roll-wrap">
           <canvas id="roll"></canvas>
           <canvas id="lanes" aria-hidden="true"></canvas>
