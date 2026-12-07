@@ -5,9 +5,12 @@ import {
   centsFromVector,
   hzToMidi,
   midiToName,
-  pitchClassProbability,
-  pitchClassProfile,
+  PC_MIDI_HI,
+  PC_MIDI_LO,
+  levelTops,
+  probabilityFromTops,
   semitoneLevels,
+  semitoneTops,
   tuningVector,
   yin,
 } from "./pitch";
@@ -16,6 +19,7 @@ import { chroma } from "./key";
 import { MAX_SCORE, SCALE_TYPES, rankScales, type ScaleFit } from "./scale";
 import { Roll } from "./roll";
 import { findPeaks, magnitudeSpectrum } from "./spectrum";
+import { Sustain } from "./sustain";
 import { NoteWindow, PCS, SLOT_MS, SLOTS } from "./window";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -31,6 +35,10 @@ const status = $<HTMLParagraphElement>("status");
 const roll = new Roll($<HTMLCanvasElement>("roll"), $<HTMLCanvasElement>("lanes"), 28, 88); // E1..E6
 const scalesEl = $<HTMLDivElement>("scales");
 const noteWindow = new NoteWindow(SLOTS, SLOT_MS);
+/** Only what lasts 200 ms counts as a note, so noise bursts and random noise peaks drop out. */
+const pcSustain = new Sustain(PC_MIDI_HI - PC_MIDI_LO + 1);
+const levelSustain = new Sustain(PC_MIDI_HI - PC_MIDI_LO + 1);
+const rollSustain = new Sustain(roll.rows);
 const heat = new WindowView($<HTMLCanvasElement>("heat"), SLOTS, SLOT_MS / 1000);
 const heatTip = $<HTMLDivElement>("heatTip");
 const freezeBtn = $<HTMLButtonElement>("freeze");
@@ -223,6 +231,9 @@ async function start() {
   }
 
   noteWindow.clear();
+  pcSustain.clear();
+  levelSustain.clear();
+  rollSustain.clear();
   setFrozen(false);
   heat.clear();
   freezeBtn.disabled = false;
@@ -274,17 +285,19 @@ async function start() {
     dbText.textContent = Number.isFinite(db) ? db.toFixed(1) : "–∞";
 
     const loud = db > GATE_DB;
-    let levels: Float32Array | null = null;
     let peaks: ReturnType<typeof findPeaks> = [];
-    const nextPcs = new Float32Array(12);
     if (loud) {
-      peaks = findPeaks(magnitudeSpectrum(buf), sr, 38, 4000);
+      peaks = findPeaks(magnitudeSpectrum(buf), sr, 38, 4100);
       const v = tuningVector(peaks);
       tuning = { x: tuning.x * TUNING_DECAY + v.x, y: tuning.y * TUNING_DECAY + v.y };
       if (Math.hypot(tuning.x, tuning.y) > 500) a4 = a4FromCents(centsFromVector(tuning));
-      nextPcs.set(pitchClassProfile(peaks, a4));
-      levels = semitoneLevels(peaks, a4, roll.midiLo, roll.midiHi);
     }
+    // Per semitone: prominence above the local noise floor, kept only where it lasts.
+    // Quiet frames push zeros, so a gap breaks a note.
+    const tops = pcSustain.push(now, semitoneTops(peaks, a4));
+    const graded = levelSustain.push(now, levelTops(peaks, a4));
+    const levels = rollSustain.push(now, semitoneLevels(peaks, a4, roll.midiLo, roll.midiHi));
+    const nextPcs = probabilityFromTops(graded, tops);
     for (let i = 0; i < 12; i++) {
       pcs[i] = PCS_SMOOTHING * pcs[i] + (1 - PCS_SMOOTHING) * nextPcs[i];
       pcBars[i].style.height = `${pcs[i] * 100}%`;
@@ -312,7 +325,7 @@ async function start() {
 
     // Data window: this frame's probability per pitch class, into the current 0.25 s slot.
     const low = reading && reading.clarity >= LOW_MIN_CLARITY ? { midi: hzToMidi(reading.hz, a4), clarity: reading.clarity } : null;
-    noteWindow.add(now, loud ? pitchClassProbability(peaks, a4, low) : null);
+    noteWindow.add(now, loud ? probabilityFromTops(graded, tops, low) : null);
     if (!frozen) heat.draw({ matrix: noteWindow.matrix(), current: noteWindow.current(), progress: noteWindow.progress(now) });
     if (!frozen && now - scalesAt >= SCALES_EVERY_MS) {
       scalesAt = now;

@@ -73,85 +73,139 @@ function db(mag: number): number {
 export const PC_MIDI_LO = 48;
 export const PC_MIDI_HI = 107;
 
+/** A peak must stand this far above the local noise floor to count as a note. */
+export const MIN_PROMINENCE_DB = 8;
+
 /**
- * Evidence for each of the 12 pitch classes, in dB. Each semitone from
- * `midiLo` to `midiHi` (whole octaves) contributes its loudest peak's level
- * in dB above the quietest peak considered; the median of the 12 is then
- * subtracted so the background that overtones spread over every class drops
- * out and the notes actually played stand out. Never negative.
- *
- * One value per semitone, not one per peak: higher semitones span more FFT
- * bins and so catch more noise peaks, which would otherwise bias noisy sound
- * towards A, B♭ and B.
+ * Per semitone from `midiLo` to `midiHi`: how far its most prominent peak
+ * stands above the spectrum's local noise floor, in dB beyond
+ * `MIN_PROMINENCE_DB`; 0 where nothing does. Measuring against the local
+ * floor, not the frame's quietest peak, keeps uneven noise such as car
+ * rumble or hiss from reading as notes.
  */
-export function pitchClassEvidence(peaks: Peak[], a4 = 440, midiLo = PC_MIDI_LO, midiHi = PC_MIDI_HI): Float32Array {
-  const pcs = new Float32Array(12);
-  const top = new Float32Array(midiHi - midiLo + 1).fill(-Infinity);
-  let floorDb = Infinity;
+export function semitoneTops(
+  peaks: Peak[],
+  a4 = 440,
+  midiLo = PC_MIDI_LO,
+  midiHi = PC_MIDI_HI,
+  minProminence = MIN_PROMINENCE_DB,
+): Float32Array {
+  const top = new Float32Array(midiHi - midiLo + 1);
   for (const p of peaks) {
     const k = Math.round(hzToMidi(p.hz, a4)) - midiLo;
     if (k < 0 || k >= top.length) continue;
+    const v = p.prom - minProminence;
+    if (v > top[k]) top[k] = v;
+  }
+  return top;
+}
+
+/** Peaks more than this far below the frame's loudest are left out of `levelTops`. */
+const LEVEL_RANGE = 0.05; // −26 dB
+
+/**
+ * Per semitone from `midiLo` to `midiHi`: its loudest peak in dB above the
+ * frame's quietest peak (within 26 dB of the loudest) minus 6 dB; 0 where
+ * none. A graded measure that keeps weak notes, which the key finding needs
+ * when it sums over seconds, but on its own it also turns noise into notes:
+ * `probabilityFromTops` uses it only for the shape across pitch classes.
+ */
+export function levelTops(peaks: Peak[], a4 = 440, midiLo = PC_MIDI_LO, midiHi = PC_MIDI_HI): Float32Array {
+  const top = new Float32Array(midiHi - midiLo + 1);
+  let max = 0;
+  for (const p of peaks) if (p.mag > max) max = p.mag;
+  const used: { k: number; d: number }[] = [];
+  let floor = Infinity;
+  for (const p of peaks) {
+    if (p.mag < max * LEVEL_RANGE) continue;
+    const k = Math.round(hzToMidi(p.hz, a4)) - midiLo;
+    if (k < 0 || k >= top.length) continue;
     const d = db(p.mag);
-    if (d > top[k]) top[k] = d;
-    if (d < floorDb) floorDb = d;
+    used.push({ k, d });
+    if (d < floor) floor = d;
   }
-  if (!Number.isFinite(floorDb)) return pcs;
-  floorDb -= 6;
-  for (let k = 0; k < top.length; k++) {
-    if (top[k] > floorDb) pcs[(midiLo + k) % 12] += top[k] - floorDb;
-  }
+  for (const { k, d } of used) top[k] = Math.max(top[k], d - floor + 6);
+  return top;
+}
+
+/**
+ * Evidence for each of the 12 pitch classes, in dB, from per-semitone levels
+ * (`levelTops` or `semitoneTops`, possibly sustained). Each semitone
+ * contributes its value; the median of the 12 is then subtracted so the
+ * background that overtones spread over every class drops out and the notes
+ * actually played stand out. Never negative.
+ *
+ * One value per semitone over whole octaves, not one per peak: higher
+ * semitones span more FFT bins and so catch more noise peaks, which would
+ * otherwise bias noisy sound towards A, B♭ and B.
+ */
+export function evidenceFromTops(top: ArrayLike<number>, midiLo = PC_MIDI_LO): Float32Array {
+  const pcs = new Float32Array(12);
+  for (let k = 0; k < top.length; k++) pcs[(midiLo + k) % 12] += top[k];
   const median = [...pcs].sort((a, b) => a - b).slice(5, 7).reduce((a, b) => a + b) / 2;
   for (let i = 0; i < 12; i++) pcs[i] = Math.max(0, pcs[i] - median);
   return pcs;
 }
 
+/**
+ * How tonal the sound is, in dB, from per-semitone levels: how far the
+ * loudest pitch class stands above the quieter classes (lower quartile),
+ * taking each class's loudest semitone. Broadband noise puts similar levels
+ * in every class and scores near 0; a played note stands tens of dB above.
+ */
+export function contrastFromTops(top: ArrayLike<number>, midiLo = PC_MIDI_LO): number {
+  const best = new Array<number>(12).fill(0);
+  for (let k = 0; k < top.length; k++) {
+    const pc = (midiLo + k) % 12;
+    if (top[k] > best[pc]) best[pc] = top[k];
+  }
+  const sorted = best.sort((a, b) => a - b);
+  // A chord with overtones fills half the classes, so compare with the lower quartile.
+  return sorted[11] - sorted[3];
+}
+
+export function pitchClassEvidence(peaks: Peak[], a4 = 440): Float32Array {
+  return evidenceFromTops(levelTops(peaks, a4));
+}
+
 /** Strength of each of the 12 pitch classes, 0..1, scaled so the strongest is 1. */
 export function pitchClassProfile(peaks: Peak[], a4 = 440): Float32Array {
-  const pcs = pitchClassEvidence(peaks, a4);
+  return normalise(pitchClassEvidence(peaks, a4));
+}
+
+function normalise(pcs: Float32Array): Float32Array {
   const max = Math.max(...pcs);
   if (max > 0) for (let i = 0; i < 12; i++) pcs[i] /= max;
   return pcs;
 }
 
-/**
- * How tonal a frame is, in dB: how far the loudest pitch class stands above
- * the quieter classes (lower quartile), taking the single loudest peak in each class. Broadband
- * noise puts similar peaks in every class and scores near 0; a played note
- * stands tens of dB above the rest.
- */
-export function tonalContrast(peaks: Peak[], fmin = 100, fmax = 4000): number {
-  const used = peaks.filter((p) => p.hz >= fmin && p.hz <= fmax);
-  if (used.length === 0) return 0;
-  const levels = used.map((p) => db(p.mag));
-  const top = new Array<number>(12).fill(Math.min(...levels) - 6);
-  used.forEach((p, i) => {
-    const pc = ((Math.round(hzToMidi(p.hz)) % 12) + 12) % 12;
-    top[pc] = Math.max(top[pc], levels[i]);
-  });
-  const sorted = [...top].sort((a, b) => a - b);
-  // A chord with overtones fills half the classes, so compare with the lower quartile.
-  return sorted[11] - sorted[3];
+export function tonalContrast(peaks: Peak[], a4 = 440): number {
+  return contrastFromTops(semitoneTops(peaks, a4));
 }
 
-/** Tonal contrast (dB) that gives a confidence of 1 − 1/e ≈ 0.63. */
-export const CONTRAST_SCALE_DB = 10;
+/** Contrast of sustained prominence (dB) that gives a confidence of 1 − 1/e ≈ 0.63. */
+export const CONTRAST_SCALE_DB = 5;
 
 /**
- * Probability, 0..1, that each pitch class is part of the sound in this frame:
- * the relative strength from `pitchClassProfile`, scaled by a confidence that
- * the frame holds notes at all, 1 − exp(−tonalContrast / scale). So noise
- * reads low everywhere instead of being stretched to 1. A heuristic, not a
- * calibrated probability. A lowest note from YIN (`low`) raises its pitch
- * class to at least its clarity.
+ * Probability, 0..1, that each pitch class is part of the sound.
+ *
+ * - The shape across pitch classes comes from `levels` (`levelTops`): graded,
+ *   so weak notes in heavy noise still count towards the key.
+ * - The confidence that there are notes at all comes from `prominent`
+ *   (`semitoneTops`, best after `Sustain`): 1 − exp(−contrast / scale), so
+ *   noise, bursts and anything that doesn't last read near 0 everywhere.
+ *
+ * A heuristic, not a calibrated probability. A lowest note from YIN (`low`)
+ * raises its pitch class to at least its clarity.
  */
-export function pitchClassProbability(
-  peaks: Peak[],
-  a4 = 440,
+export function probabilityFromTops(
+  levels: ArrayLike<number>,
+  prominent: ArrayLike<number>,
   low: { midi: number; clarity: number } | null = null,
   scaleDb = CONTRAST_SCALE_DB,
 ): Float32Array {
-  const p = pitchClassProfile(peaks, a4);
-  const confidence = 1 - Math.exp(-tonalContrast(peaks) / scaleDb);
+  const p = normalise(evidenceFromTops(levels));
+  const confidence = 1 - Math.exp(-contrastFromTops(prominent) / scaleDb);
   for (let i = 0; i < 12; i++) p[i] *= confidence;
   if (low) {
     const pc = ((Math.round(low.midi) % 12) + 12) % 12;
@@ -160,16 +214,27 @@ export function pitchClassProbability(
   return p;
 }
 
+/** `probabilityFromTops` for one frame's peaks, with nothing sustained. */
+export function pitchClassProbability(
+  peaks: Peak[],
+  a4 = 440,
+  low: { midi: number; clarity: number } | null = null,
+  scaleDb = CONTRAST_SCALE_DB,
+): Float32Array {
+  return probabilityFromTops(levelTops(peaks, a4), semitoneTops(peaks, a4), low, scaleDb);
+}
+
 /**
- * Loudness per semitone from midiLo to midiHi (inclusive), 0..1, where
- * −70 dBFS maps to 0 and −10 dBFS to 1. For the scrolling note view.
+ * Strength per semitone from midiLo to midiHi (inclusive), 0..1, for the
+ * scrolling note view: how far a peak stands above the local noise floor,
+ * from MIN_PROMINENCE_DB (0) to 40 dB more (1). Noise reads as empty.
  */
 export function semitoneLevels(peaks: Peak[], a4: number, midiLo: number, midiHi: number): Float32Array {
   const rows = new Float32Array(midiHi - midiLo + 1);
   for (const p of peaks) {
     const row = Math.round(hzToMidi(p.hz, a4)) - midiLo;
     if (row < 0 || row >= rows.length) continue;
-    const v = Math.min(1, Math.max(0, (db(p.mag) + 70) / 60));
+    const v = Math.min(1, Math.max(0, (p.prom - MIN_PROMINENCE_DB) / 40));
     if (v > rows[row]) rows[row] = v;
   }
   return rows;

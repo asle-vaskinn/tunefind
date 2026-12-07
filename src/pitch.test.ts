@@ -4,13 +4,18 @@ import {
   centsFromVector,
   hzToMidi,
   midiToName,
+  levelTops,
+  PC_MIDI_HI,
+  PC_MIDI_LO,
   pitchClassProbability,
   pitchClassProfile,
-  tonalContrast,
+  probabilityFromTops,
+  semitoneTops,
   tuningVector,
   yin,
 } from "./pitch";
 import { findPeaks, magnitudeSpectrum } from "./spectrum";
+import { Sustain } from "./sustain";
 
 /** A tone with decaying harmonics (amplitude 1/h), like a plucked string. */
 function tone(hz: number[], sr: number, n: number, harmonics = 6, amp = 0.2): Float32Array {
@@ -99,10 +104,32 @@ describe("pitchClassProbability", () => {
     for (const pc of [1, 3, 5, 6, 10]) expect(p[pc]).toBeLessThan(0.1);
   });
 
+  /** As in the app: 0.4 s of frames, 16 ms apart, through Sustain; the last frame's probabilities. */
+  const sustained = (signal: (i: number) => number) => {
+    const x = Float32Array.from({ length: 8192 + 24 * 768 }, (_, i) => signal(i));
+    const prom = new Sustain(PC_MIDI_HI - PC_MIDI_LO + 1);
+    const lvl = new Sustain(PC_MIDI_HI - PC_MIDI_LO + 1);
+    let p: Float32Array = new Float32Array(12);
+    for (let f = 0; f <= 24; f++) {
+      const peaks = peaksOf(x.subarray(f * 768, f * 768 + 8192));
+      p = probabilityFromTops(lvl.push(f * 16, levelTops(peaks)), prom.push(f * 16, semitoneTops(peaks)));
+    }
+    return p;
+  };
+
   it("stays low everywhere for broadband noise", () => {
-    const noise = Float32Array.from({ length: 8192 }, () => 0.05 * rand());
-    expect(tonalContrast(peaksOf(noise))).toBeLessThan(5);
-    expect(Math.max(...pitchClassProbability(peaksOf(noise)))).toBeLessThan(0.3);
+    expect(Math.max(...sustained(() => 0.05 * rand()))).toBeLessThan(0.15);
+  });
+
+  it("stays low for low-frequency rumble, like a car", () => {
+    let b = 0;
+    expect(Math.max(...sustained(() => (b = 0.995 * b + 0.05 * rand()) * 0.3))).toBeLessThan(0.15);
+  });
+
+  it("keeps a held chord through the sustain", () => {
+    const f = [midiHz(60), midiHz(64), midiHz(67)];
+    const p = sustained((i) => f.reduce((a, hz) => a + 0.1 * Math.sin((2 * Math.PI * hz * i) / sr), 0) + 0.01 * rand());
+    for (const pc of [0, 4, 7]) expect(p[pc]).toBeGreaterThan(0.75);
   });
 
   it("still finds a note through noise", () => {
