@@ -12,6 +12,8 @@ import {
   yin,
 } from "./pitch";
 import { RAMP_GRADIENT, WindowView, type Frame } from "./heatmap";
+import { chroma } from "./key";
+import { MAX_SCORE, rankScales, type ScaleFit } from "./scale";
 import { Roll } from "./roll";
 import { findPeaks, magnitudeSpectrum } from "./spectrum";
 import { NoteWindow, PCS, SLOT_MS, SLOTS } from "./window";
@@ -26,7 +28,8 @@ const lowCents = $<HTMLSpanElement>("lowCents");
 const lowHz = $<HTMLSpanElement>("lowHz");
 const button = $<HTMLButtonElement>("toggle");
 const status = $<HTMLParagraphElement>("status");
-const roll = new Roll($<HTMLCanvasElement>("roll"), 28, 88); // E1..E6
+const roll = new Roll($<HTMLCanvasElement>("roll"), $<HTMLCanvasElement>("lanes"), 28, 88); // E1..E6
+const scalesEl = $<HTMLDivElement>("scales");
 const noteWindow = new NoteWindow(SLOTS, SLOT_MS);
 const heat = new WindowView($<HTMLCanvasElement>("heat"), SLOTS, SLOT_MS / 1000);
 const heatTip = $<HTMLDivElement>("heatTip");
@@ -49,6 +52,42 @@ const pcBars = NOTE_NAMES.map((name) => {
   $("pcs").append(pc);
   return pc.querySelector(".bar div") as HTMLDivElement;
 });
+
+const SCALES_SHOWN = 8;
+const SCALES_EVERY_MS = 1000;
+/** Scales that fit the window best, the one tapped to keep (null: follow the best), and when they were ranked. */
+let scales: ScaleFit[] = [];
+let pinned: string | null = null;
+let scalesAt = -Infinity;
+
+/** Rank scales over a window and show the best ones; the pinned scale stays in the list. */
+function updateScales(matrix: Float32Array) {
+  const ranked = rankScales(chroma(matrix));
+  scales = ranked.slice(0, SCALES_SHOWN);
+  const keep = pinned && ranked.find((s) => s.name === pinned);
+  if (keep && !scales.includes(keep)) scales.push(keep);
+  renderScales();
+}
+
+function renderScales() {
+  const selected = scales.find((s) => s.name === pinned) ?? scales[0] ?? null;
+  scalesEl.replaceChildren(
+    ...scales.map((s) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = `scale${s === selected ? " selected" : ""}`;
+      b.setAttribute("aria-pressed", String(s.name === pinned));
+      b.innerHTML = `<span>${s.name}</span><small>${Math.round((100 * Math.max(0, s.score)) / MAX_SCORE)} %</small>`;
+      b.addEventListener("click", () => {
+        pinned = pinned === s.name ? null : s.name;
+        renderScales();
+      });
+      return b;
+    }),
+  );
+  if (!scales.length) scalesEl.innerHTML = `<span class="hint">Scales show once notes are heard</span>`;
+  roll.setScale(selected && { pcs: selected.pcs, tonic: selected.tonic });
+}
 
 const PEAK_HOLD_MS = 1000;
 const PEAK_FALL_PER_FRAME = 0.01;
@@ -84,6 +123,9 @@ function resetReadouts() {
   lowHz.textContent = "– Hz";
   pcBars.forEach((b) => (b.style.height = "0%"));
   roll.clear();
+  pinned = null;
+  scalesAt = -Infinity;
+  updateScales(new Float32Array(SLOTS * PCS));
 }
 
 function snapshot(): Snapshot {
@@ -94,7 +136,10 @@ function setFrozen(on: boolean) {
   frozen = on ? snapshot() : null;
   freezeBtn.setAttribute("aria-pressed", String(on));
   freezeBtn.textContent = on ? "Live" : "Freeze";
-  if (frozen) heat.draw(frozen);
+  if (frozen) {
+    heat.draw(frozen);
+    updateScales(frozen.matrix);
+  }
 }
 
 /** Download the window (frozen copy, or the live one) as JSON: 120 slots × 12 probabilities. */
@@ -235,6 +280,10 @@ async function start() {
     const low = reading && reading.clarity >= LOW_MIN_CLARITY ? { midi: hzToMidi(reading.hz, a4), clarity: reading.clarity } : null;
     noteWindow.add(now, loud ? pitchClassProbability(peaks, a4, low) : null);
     if (!frozen) heat.draw({ matrix: noteWindow.matrix(), current: noteWindow.current(), progress: noteWindow.progress(now) });
+    if (!frozen && now - scalesAt >= SCALES_EVERY_MS) {
+      scalesAt = now;
+      updateScales(noteWindow.matrix());
+    }
 
     if (shown) {
       const c = Math.round((hzToMidi(shown.hz, a4) - shown.midi) * 100);
