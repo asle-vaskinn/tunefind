@@ -53,8 +53,12 @@
       </section>
 
       <section class="card">
-        <div class="label">Notes over time <span class="hint">— red line: lowest note</span></div>
-        <canvas id="roll"></canvas>
+        <div class="label">Notes over time <span class="hint">— red line: lowest note · red notes: outside the scale</span></div>
+        <div class="scales" id="scales" role="group" aria-label="Scales that fit the last 30 s"><span class="hint">Scales show once notes are heard</span></div>
+        <div class="roll-wrap">
+          <canvas id="roll"></canvas>
+          <canvas id="lanes" aria-hidden="true"></canvas>
+        </div>
       </section>
 
       <button id="toggle" type="button">Start</button>
