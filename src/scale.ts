@@ -1,18 +1,18 @@
 import { NOTE_NAMES } from "./pitch";
 
-/** Scale types as semitone steps from the tonic. */
-export const SCALE_TYPES: { name: string; steps: number[] }[] = [
-  { name: "major", steps: [0, 2, 4, 5, 7, 9, 11] },
-  { name: "minor", steps: [0, 2, 3, 5, 7, 8, 10] },
-  { name: "harmonic minor", steps: [0, 2, 3, 5, 7, 8, 11] },
-  { name: "melodic minor", steps: [0, 2, 3, 5, 7, 9, 11] },
-  { name: "dorian", steps: [0, 2, 3, 5, 7, 9, 10] },
-  { name: "phrygian", steps: [0, 1, 3, 5, 7, 8, 10] },
-  { name: "lydian", steps: [0, 2, 4, 6, 7, 9, 11] },
-  { name: "mixolydian", steps: [0, 2, 4, 5, 7, 9, 10] },
-  { name: "major pentatonic", steps: [0, 2, 4, 7, 9] },
-  { name: "minor pentatonic", steps: [0, 3, 5, 7, 10] },
-  { name: "blues", steps: [0, 3, 5, 6, 7, 10] },
+/** Scale types as semitone steps from the tonic, with a short name for narrow headers. */
+export const SCALE_TYPES: { name: string; short: string; steps: number[] }[] = [
+  { name: "major", short: "major", steps: [0, 2, 4, 5, 7, 9, 11] },
+  { name: "minor", short: "minor", steps: [0, 2, 3, 5, 7, 8, 10] },
+  { name: "harmonic minor", short: "harm. min", steps: [0, 2, 3, 5, 7, 8, 11] },
+  { name: "melodic minor", short: "mel. min", steps: [0, 2, 3, 5, 7, 9, 11] },
+  { name: "dorian", short: "dorian", steps: [0, 2, 3, 5, 7, 9, 10] },
+  { name: "phrygian", short: "phryg.", steps: [0, 1, 3, 5, 7, 8, 10] },
+  { name: "lydian", short: "lydian", steps: [0, 2, 4, 6, 7, 9, 11] },
+  { name: "mixolydian", short: "mixolyd.", steps: [0, 2, 4, 5, 7, 9, 10] },
+  { name: "major pentatonic", short: "pent.", steps: [0, 2, 4, 7, 9] },
+  { name: "minor pentatonic", short: "min. pent", steps: [0, 3, 5, 7, 10] },
+  { name: "blues", short: "blues", steps: [0, 3, 5, 6, 7, 10] },
 ];
 
 export interface ScaleFit {
