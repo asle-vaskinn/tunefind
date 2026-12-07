@@ -79,10 +79,22 @@ try {
   const start = Math.max(0, listenMs / 1000) - n * slotSec;
   const keyOver = (j0, j1) => rankKeys(chroma(data.probabilities.slice(Math.max(0, j0), j1).flat()));
   // Essentia's key over the same audio time as slots j0..j1, straight from the WAV.
-  const audio = readWav(wav);
+  // It never stops the run: a WAV it cannot read or an essentia error shows as "n/a".
+  const na = { name: "n/a", strength: NaN };
+  let audio = null;
+  try {
+    audio = readWav(wav);
+  } catch (e) {
+    console.log(`essentia: skipped, ${e.message}`);
+  }
   const essentiaOver = (j0, j1) => {
+    if (!audio) return na;
     const at = (j) => Math.max(0, Math.round((start + j * slotSec) * audio.sampleRate));
-    return essentiaKey(audio.samples.subarray(at(Math.max(0, j0)), at(j1)), audio.sampleRate);
+    try {
+      return essentiaKey(audio.samples.subarray(at(Math.max(0, j0)), at(j1)), audio.sampleRate);
+    } catch {
+      return na;
+    }
   };
   const filled = data.probabilities.filter((s) => s.some((v) => v > 0)).length;
   console.log(`Window: ${n} slots × 12, ${filled} with sound, A4 = ${data.a4} Hz`);
@@ -97,7 +109,7 @@ try {
     const t = start + j * slotSec;
     console.log(
       `  at ${t.toFixed(1).padStart(5)} s  ${best.name.padEnd(9)} ${best.score.toFixed(2)}   (next ${next.name.padEnd(9)} ${next.score.toFixed(2)})` +
-        `   essentia: ${e.name.padEnd(9)} ${e.strength.toFixed(2)}${e.name === best.name ? "" : "  ≠"}`,
+        `   essentia: ${e.name.padEnd(9)} ${Number.isNaN(e.strength) ? "–" : e.strength.toFixed(2)}${e.name === best.name ? "" : "  ≠"}`,
     );
   }
 
@@ -122,7 +134,7 @@ try {
     console.log(
       `${ok ? "PASS" : "FAIL"}: ${from}–${to} s expected ${s.key}, found ${ranked[0].name} ${ranked[0].score.toFixed(2)}` +
         ` (next ${ranked[1].name} ${ranked[1].score.toFixed(2)})` +
-        ` · essentia ${e.name === s.key ? "agrees" : "differs"}: ${e.name} ${e.strength.toFixed(2)}`,
+        ` · essentia ${e.name === s.key ? "agrees" : "differs"}: ${e.name} ${Number.isNaN(e.strength) ? "–" : e.strength.toFixed(2)}`,
     );
     failed ||= !ok;
   }
