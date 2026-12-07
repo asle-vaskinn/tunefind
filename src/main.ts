@@ -4,9 +4,7 @@ import {
   a4FromCents,
   centsFromVector,
   hzToMidi,
-  midiToName,
   pitchClassProbability,
-  pitchClassProfile,
   semitoneLevels,
   tuningVector,
   yin,
@@ -23,9 +21,6 @@ const fill = $<HTMLDivElement>("fill");
 const peak = $<HTMLDivElement>("peak");
 const dbText = $<HTMLSpanElement>("db");
 const a4Text = $<HTMLElement>("a4");
-const lowNote = $<HTMLDivElement>("lowNote");
-const lowCents = $<HTMLSpanElement>("lowCents");
-const lowHz = $<HTMLSpanElement>("lowHz");
 const button = $<HTMLButtonElement>("toggle");
 const status = $<HTMLParagraphElement>("status");
 const roll = new Roll($<HTMLCanvasElement>("roll"), $<HTMLCanvasElement>("lanes"), 28, 88); // E1..E6
@@ -45,13 +40,6 @@ interface Snapshot extends Frame {
 let frozen: Snapshot | null = null;
 let liveA4 = 440;
 
-const pcBars = NOTE_NAMES.map((name) => {
-  const pc = document.createElement("div");
-  pc.className = "pc";
-  pc.innerHTML = `<div class="bar"><div></div></div><span>${name}</span>`;
-  $("pcs").append(pc);
-  return pc.querySelector(".bar div") as HTMLDivElement;
-});
 
 const SCALES_EVERY_MS = 1000;
 /** Fit relative to the best is raised to this power, so the top few cells light up and the rest fade. */
@@ -136,7 +124,6 @@ const LOW_STABLE_FRAMES = 3;
 const LOW_HOLD_MS = 300;
 /** Per-frame decay of the running tuning estimate (≈ 5–10 s memory at 60 fps). */
 const TUNING_DECAY = 0.997;
-const PCS_SMOOTHING = 0.6;
 
 let ctx: AudioContext | null = null;
 let stream: MediaStream | null = null;
@@ -152,10 +139,6 @@ function resetReadouts() {
   peak.style.bottom = "0%";
   dbText.textContent = "–∞";
   a4Text.textContent = "440.0";
-  lowNote.textContent = "–";
-  lowCents.innerHTML = "&nbsp;";
-  lowHz.textContent = "– Hz";
-  pcBars.forEach((b) => (b.style.height = "0%"));
   roll.clear();
   pinned = null;
   scalesAt = -Infinity;
@@ -253,10 +236,9 @@ async function start() {
   let peakAt = 0;
   let tuning = { x: 0, y: 0 };
   let a4 = 440;
-  let pcs = new Float32Array(12);
   let candidate: number | null = null;
   let candidateFrames = 0;
-  let shown: { midi: number; hz: number } | null = null;
+  let shown: number | null = null;
   let shownAt = 0;
 
   const tick = (now: number) => {
@@ -276,23 +258,17 @@ async function start() {
     const loud = db > GATE_DB;
     let levels: Float32Array | null = null;
     let peaks: ReturnType<typeof findPeaks> = [];
-    const nextPcs = new Float32Array(12);
     if (loud) {
       peaks = findPeaks(magnitudeSpectrum(buf), sr, 38, 4000);
       const v = tuningVector(peaks);
       tuning = { x: tuning.x * TUNING_DECAY + v.x, y: tuning.y * TUNING_DECAY + v.y };
       if (Math.hypot(tuning.x, tuning.y) > 500) a4 = a4FromCents(centsFromVector(tuning));
-      nextPcs.set(pitchClassProfile(peaks, a4));
       levels = semitoneLevels(peaks, a4, roll.midiLo, roll.midiHi);
-    }
-    for (let i = 0; i < 12; i++) {
-      pcs[i] = PCS_SMOOTHING * pcs[i] + (1 - PCS_SMOOTHING) * nextPcs[i];
-      pcBars[i].style.height = `${pcs[i] * 100}%`;
     }
     a4Text.textContent = a4.toFixed(1);
     liveA4 = a4;
 
-    // Lowest note: YIN on the low band, shown once it holds for a few frames.
+    // Lowest note: YIN on the low band, drawn as the red line once it holds for a few frames.
     lowAnalyser.getFloatTimeDomainData(lowBuf);
     for (let i = 0; i < lowDec.length; i++) lowDec[i] = lowBuf[i * decim];
     const reading = loud && toDb(rms(lowDec)) > GATE_DB ? yin(lowDec, lowSr) : null;
@@ -301,7 +277,7 @@ async function start() {
       candidateFrames = midi === candidate ? candidateFrames + 1 : 1;
       candidate = midi;
       if (candidateFrames >= LOW_STABLE_FRAMES) {
-        shown = { midi, hz: reading.hz };
+        shown = midi;
         shownAt = now;
       }
     } else {
@@ -319,18 +295,7 @@ async function start() {
       updateScales(noteWindow.matrix());
     }
 
-    if (shown) {
-      const c = Math.round((hzToMidi(shown.hz, a4) - shown.midi) * 100);
-      lowNote.textContent = midiToName(shown.midi);
-      lowCents.textContent = `${c > 0 ? "+" : c < 0 ? "−" : "±"}${Math.abs(c)} cents`;
-      lowHz.textContent = `${shown.hz.toFixed(1)} Hz`;
-    } else {
-      lowNote.textContent = "–";
-      lowCents.innerHTML = "&nbsp;";
-      lowHz.textContent = "– Hz";
-    }
-
-    roll.push(levels, shown?.midi ?? null);
+    roll.push(levels, shown);
     frame = requestAnimationFrame(tick);
   };
   frame = requestAnimationFrame(tick);
