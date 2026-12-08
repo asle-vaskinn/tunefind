@@ -9,6 +9,7 @@ import {
   tuningVector,
   yin,
 } from "./pitch";
+import { BP_BINS, BP_MIDI_LO, BasicPitchStream } from "./basicpitch";
 import { RAMP_GRADIENT, WindowView, type Frame } from "./heatmap";
 import { chroma } from "./key";
 import { MAX_SCORE, SCALE_TYPES, rankScales, type ScaleFit } from "./scale";
@@ -25,6 +26,93 @@ const button = $<HTMLButtonElement>("toggle");
 const status = $<HTMLParagraphElement>("status");
 const roll = new Roll($<HTMLCanvasElement>("roll"), $<HTMLCanvasElement>("lanes"), 28, 88); // E1..E6
 const scalesEl = $<HTMLDivElement>("scales");
+const viewFft = $<HTMLButtonElement>("viewFft");
+const viewBp = $<HTMLButtonElement>("viewBp");
+const bpStatus = $<HTMLSpanElement>("bpStatus");
+
+/**
+ * Note view source: FFT peaks (live, with overtones) or Basic Pitch's note grid
+ * (no overtones, about 2 s behind). Remembered on this device.
+ */
+type View = "fft" | "bp";
+const VIEW_KEY = "tunefind-view";
+let view: View = "fft";
+try {
+  if (localStorage.getItem(VIEW_KEY) === "bp") view = "bp";
+} catch {
+  // Storage blocked: start with FFT.
+}
+let bpStream: BasicPitchStream | null = null;
+let bpStarting: Promise<void> | null = null;
+let bpSource: AudioNode | null = null;
+/** A model note counts for the red lowest-note line at this probability. */
+const BP_LOWEST_MIN = 0.5;
+/**
+ * The model gives every semitone a small probability (≈ 0.05); below this floor
+ * it is drawn as nothing, and the rest is stretched to 0..1. Basic Pitch's own
+ * frame threshold for note events is 0.3.
+ */
+const BP_FLOOR = 0.25;
+
+function setBpStatus(text: string, isError = false) {
+  bpStatus.textContent = text;
+  bpStatus.classList.toggle("error", isError);
+}
+
+function setView(next: View) {
+  view = next;
+  viewFft.setAttribute("aria-pressed", String(view === "fft"));
+  viewBp.setAttribute("aria-pressed", String(view === "bp"));
+  try {
+    localStorage.setItem(VIEW_KEY, view);
+  } catch {
+    // Not remembered; fine.
+  }
+  roll.clear();
+  if (view === "bp") void startBp();
+  else stopBp();
+}
+
+/** Start Basic Pitch on the running microphone; on failure, say why and go back to FFT. */
+function startBp() {
+  if (!ctx || !bpSource || bpStream || bpStarting) return bpStarting ?? Promise.resolve();
+  const forCtx = ctx;
+  setBpStatus("Loading model…");
+  bpStarting = BasicPitchStream.start(forCtx, bpSource)
+    .then((s) => {
+      if (ctx !== forCtx || view !== "bp") {
+        s.stop();
+        if (view !== "bp") setBpStatus("");
+        return;
+      }
+      bpStream = s;
+      setBpStatus("Waiting for the first 2 s…");
+    })
+    .catch((err: unknown) => {
+      // A start for a microphone session that has since stopped can fail on its closed context; ignore it.
+      if (ctx !== forCtx) return;
+      // bpStarting is still set here, so setView leaves the message in place.
+      setView("fft");
+      setBpStatus(`Basic Pitch failed: ${err instanceof Error ? err.message : String(err)}. Showing FFT.`, true);
+    })
+    .finally(() => {
+      bpStarting = null;
+      // Stopped and started again while loading: start for the new microphone.
+      if (view === "bp" && ctx && ctx !== forCtx && !bpStream) void startBp();
+    });
+  return bpStarting;
+}
+
+function stopBp() {
+  bpStream?.stop();
+  bpStream = null;
+  if (!bpStarting) setBpStatus("");
+}
+
+viewFft.addEventListener("click", () => view !== "fft" && setView("fft"));
+viewBp.addEventListener("click", () => view !== "bp" && setView("bp"));
+viewFft.setAttribute("aria-pressed", String(view === "fft"));
+viewBp.setAttribute("aria-pressed", String(view === "bp"));
 const noteWindow = new NoteWindow(SLOTS, SLOT_MS);
 const heat = new WindowView($<HTMLCanvasElement>("heat"), SLOTS, SLOT_MS / 1000);
 const heatTip = $<HTMLDivElement>("heatTip");
@@ -215,6 +303,9 @@ async function start() {
   await ctx.resume();
   const sr = ctx.sampleRate;
   const source = ctx.createMediaStreamSource(stream);
+  bpSource = source;
+  if (view === "bp") void startBp();
+  let bpShownAt = 0;
 
   const analyser = ctx.createAnalyser();
   analyser.fftSize = SPECTRUM_SIZE;
@@ -295,7 +386,29 @@ async function start() {
       updateScales(noteWindow.matrix());
     }
 
-    roll.push(levels, shown);
+    if (view === "fft") {
+      roll.push(levels, shown);
+    } else {
+      // Basic Pitch: the frame heard `delayMs` ago, its notes mapped onto the view's rows.
+      const f = bpStream?.frameAt(now - bpStream.delayMs) ?? null;
+      let bpLevels: Float32Array | null = null;
+      let lowest: number | null = null;
+      if (f) {
+        bpLevels = new Float32Array(roll.midiHi - roll.midiLo + 1);
+        for (let m = roll.midiLo; m <= roll.midiHi; m++) {
+          const b = m - BP_MIDI_LO;
+          if (b < 0 || b >= BP_BINS) continue;
+          const p = f.probs[b];
+          bpLevels[m - roll.midiLo] = Math.max(0, (p - BP_FLOOR) / (1 - BP_FLOOR));
+          if (lowest === null && p >= BP_LOWEST_MIN) lowest = m;
+        }
+      }
+      roll.push(bpLevels, lowest);
+      if (bpStream && f && now - bpShownAt > 1000) {
+        bpShownAt = now;
+        setBpStatus(`${(bpStream.delayMs / 1000).toFixed(1)} s behind · ${Math.round(bpStream.inferenceMs)} ms per chunk`);
+      }
+    }
     frame = requestAnimationFrame(tick);
   };
   frame = requestAnimationFrame(tick);
@@ -306,6 +419,8 @@ async function start() {
 
 async function stop() {
   cancelAnimationFrame(frame);
+  stopBp();
+  bpSource = null;
   stream?.getTracks().forEach((t) => t.stop());
   await ctx?.close();
   stream = null;
