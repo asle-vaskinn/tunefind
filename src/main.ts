@@ -80,16 +80,26 @@ function startBp() {
   setBpStatus("Loading model…");
   bpStarting = BasicPitchStream.start(forCtx, bpSource)
     .then((s) => {
-      if (ctx !== forCtx || view !== "bp") return s.stop();
+      if (ctx !== forCtx || view !== "bp") {
+        s.stop();
+        if (view !== "bp") setBpStatus("");
+        return;
+      }
       bpStream = s;
       setBpStatus("Waiting for the first 2 s…");
     })
     .catch((err: unknown) => {
+      // A start for a microphone session that has since stopped can fail on its closed context; ignore it.
+      if (ctx !== forCtx) return;
       // bpStarting is still set here, so setView leaves the message in place.
       setView("fft");
       setBpStatus(`Basic Pitch failed: ${err instanceof Error ? err.message : String(err)}. Showing FFT.`, true);
     })
-    .finally(() => (bpStarting = null));
+    .finally(() => {
+      bpStarting = null;
+      // Stopped and started again while loading: start for the new microphone.
+      if (view === "bp" && ctx && ctx !== forCtx && !bpStream) void startBp();
+    });
   return bpStarting;
 }
 

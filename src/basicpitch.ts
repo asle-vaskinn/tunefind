@@ -72,6 +72,9 @@ class Resampler {
   }
 }
 
+/** The capture processor can be registered only once per audio context. */
+const registered = new WeakSet<BaseAudioContext>();
+
 type Tf = typeof import("@tensorflow/tfjs");
 type Bp = import("@spotify/basic-pitch").BasicPitch;
 let loading: Promise<{ tf: Tf; bp: Bp }> | null = null;
@@ -106,9 +109,14 @@ function load() {
     const bp = new BasicPitch(model);
     // The first run compiles the GPU shaders and takes seconds; do it on silence now.
     const silence = tf.zeros([1, N_SAMPLES, 1]) as import("@tensorflow/tfjs").Tensor3D;
-    const out = await bp.evaluateSingleFrame(silence, 0);
-    await out[0].data();
-    tf.dispose([silence, ...out]);
+    tf.engine().startScope();
+    try {
+      const [notes] = await bp.evaluateSingleFrame(silence, 0);
+      await notes.data();
+    } finally {
+      tf.engine().endScope();
+      silence.dispose();
+    }
     return { tf, bp };
   })();
   loading.catch(() => (loading = null));
@@ -140,9 +148,11 @@ export class BasicPitchStream {
     const [{ tf, bp }] = await Promise.all([
       load(),
       (async () => {
+        if (registered.has(ctx)) return;
         const url = URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" }));
         try {
           await ctx.audioWorklet.addModule(url);
+          registered.add(ctx);
         } finally {
           URL.revokeObjectURL(url);
         }
@@ -229,15 +239,17 @@ export class BasicPitchStream {
     }
   }
 
+  /** One chunk through the model. A scope disposes every tensor made on the way, the package's slices included. */
   private async infer(chunk: Float32Array): Promise<Float32Array> {
     const { tf, bp } = this;
-    const input = tf.tensor3d(chunk, [1, N_SAMPLES, 1]);
-    const [notes, onsets, contours] = await bp.evaluateSingleFrame(input, 0);
-    const kept = bp.unwrapOutput(notes);
+    tf.engine().startScope();
     try {
-      return (await kept.data()) as Float32Array;
+      const input = tf.tensor3d(chunk, [1, N_SAMPLES, 1]);
+      const [notes] = await bp.evaluateSingleFrame(input, 0);
+      return (await bp.unwrapOutput(notes).data()) as Float32Array;
     } finally {
-      tf.dispose([input, notes, onsets, contours, kept]);
+      tf.engine().endScope();
     }
   }
+
 }
