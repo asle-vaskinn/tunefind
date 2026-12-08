@@ -169,8 +169,12 @@ NOTE_NAMES.forEach((tonic) => {
   }
 });
 
+/** The grid reads the newest slots of the window only: 4 × 0.25 s = the last 1 s. */
+const SCALE_FIT_SLOTS = 4;
+
+/** Rank scales over the last 1 s of a window (slot-major, oldest first). */
 function updateScales(matrix: Float32Array) {
-  scales = rankScales(chroma(matrix));
+  scales = rankScales(chroma(matrix.subarray(matrix.length - SCALE_FIT_SLOTS * PCS)));
   renderScales();
 }
 
