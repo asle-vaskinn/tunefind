@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Jigsaw solver</title>
+<meta name="claude:search" content="A jigsaw puzzle solver to watch. Take or choose a photo, and the page cuts it into square pieces, scatters and turns them on a sky blue table, then puts the puzzle back together piece by piece by matching colours along the edges. Each new match lights up orange. Has piece count, speed, pause and shuffle controls.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Outfit:wght@600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0b1726);--ink:light-dark(#10223a,#eaf3fa);--table:light-dark(#4fb3e8,#14527a);--hot:#ff7a1a}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;display:flex;flex-direction:column;background:var(--table);color:var(--ink);font:16px/1.4 Inter,system-ui,sans-serif;overflow-x:clip}
+header{padding:14px max(16px,3vw) 8px;display:flex;flex-wrap:wrap;gap:2px 24px;align-items:baseline}
+h1{font:600 32px/1.05 Outfit,system-ui,sans-serif;margin:0}
+#status{margin:0;min-height:1.4em}
+#note{flex-basis:100%;margin:0;font-weight:600}
+#note:not(:empty){background:var(--bg);padding:8px 12px;border-radius:6px;margin-top:6px}
+canvas{flex:1 1 320px;min-height:320px;width:100%;display:block}
+progress{appearance:none;display:block;width:100%;height:6px;border:0;background:#10223a33}
+progress::-webkit-progress-bar{background:#10223a33}
+progress::-webkit-progress-value{background:var(--hot)}
+progress::-moz-progress-bar{background:var(--hot)}
+form{background:var(--bg);padding:12px max(16px,3vw) 16px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+form>*{flex:1 1 130px}[hidden]{display:none}
+label{display:flex;align-items:center;gap:10px;min-height:44px}
+button,select{font:inherit;color:inherit;min-height:44px;padding:8px 14px;border:1px solid var(--ink);border-radius:6px;background:var(--bg);flex:1;cursor:pointer}
+form>button{flex:1 1 130px}
+.main{background:var(--hot);border-color:var(--hot);color:#10223a;font-weight:600}
+input[type=checkbox]{width:22px;height:22px;accent-color:var(--hot);flex:none}
+input[type=range]{accent-color:var(--hot);flex:1;height:44px}
+:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+/* The real file input lies over its button: some apps ignore a picker opened by script. */
+.pick{position:relative;display:flex}
+.pick input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:16px}
+.pick input::file-selector-button{width:100%;height:100%;cursor:pointer}
+.pick:focus-within button{outline:3px solid var(--ink);outline-offset:2px}
+dialog{border:0;padding:16px;border-radius:10px;background:var(--bg);color:var(--ink);width:min(720px,94vw)}
+dialog::backdrop{background:#0b1726cc}
+video{width:100%;max-height:65vh;background:#000;display:block;border-radius:6px}
+dialog div{display:flex;gap:12px;margin-top:12px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Jigsaw solver</h1>
+  <p id="status" role="status">Loading the sample photo…</p>
+  <p id="note" role="alert"></p>
+</header>
+<canvas id="table" role="img" aria-label="Puzzle pieces being put together"></canvas>
+<progress id="progress" max="1" value="0" aria-label="Pieces joined"></progress>
+<form id="form">
+  <span class="pick"><button type="button" id="take" class="main">Take photo</button><input id="camera" type="file" accept="image/*" capture="environment" aria-label="Take photo"></span>
+  <span class="pick"><button type="button" tabindex="-1" aria-hidden="true">Choose photo</button><input id="file" type="file" accept="image/*" aria-label="Choose photo"></span>
+  <button type="button" id="pause">Pause</button>
+  <button type="button" id="again">Shuffle again</button>
+  <label>Pieces
+    <select id="count"><option>24<option selected>96<option>150<option>250<option>400<option>600</select></label>
+  <label>Speed <input id="speed" type="range" min="-2" max="3" step="0.5" value="0"></label>
+  <label><input id="rotate" type="checkbox" checked> Turn pieces</label>
+</form>
+<dialog id="viewfinder" aria-label="Camera">
+  <video id="video" autoplay playsinline muted></video>
+  <div><button type="button" id="snap" class="main">Take photo</button><button type="button" id="cancel">Cancel</button></div>
+</dialog>
+<script type="module">
+import { gridFor } from "./simulator.js";
+import { Table } from "./table.js";
+
+const $ = (id) => document.getElementById(id);
+const MAX_SIDE = 1280; // plenty for a screen, and keeps memory low on phones
+const SHOW_PHOTO = 1.0; // seconds the photo is shown, then the cut, then the pieces
+const SHOW_CUT = 0.8;
+const SHOW_PIECES = 2.0;
+const SOLVE_TIME = 22; // about how long joining takes at normal speed
+
+const table = new Table($("table"));
+let photo; // canvas
+let worker;
+let steps = []; // from the solver, not yet shown
+let stage = "idle"; // photo, cut, pieces, solving, done
+let clock = 0; // seconds in this stage
+let due = 0; // steps due to be shown
+let paused = false;
+let total = 0;
+
+const say = (text) => ($("status").textContent = text);
+// About the photo or camera. Stays until the next photo, while the puzzle carries on.
+const tell = (text) => ($("note").textContent = text);
+
+async function open(blob) {
+  tell("Reading the photo…");
+  try {
+    const image = await decode(blob);
+    const scale = Math.min(1, MAX_SIDE / Math.max(image.width, image.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(image.width * scale);
+    canvas.height = Math.round(image.height * scale);
+    canvas.getContext("2d", { willReadFrequently: true }).drawImage(image, 0, 0, canvas.width, canvas.height);
+    // Let go of the full photo now: 24 megapixels take about 100 MB.
+    if (image.close) image.close();
+    else image.src = "";
+    photo = canvas;
+    tell("");
+    begin();
+  } catch (error) {
+    tell(`That photo could not be read (${blob.type || "unknown type"}, ${error.name}). Try another one.`);
+  }
+}
+
+/** Two ways to read a photo, as browsers differ in what they support. */
+async function decode(blob) {
+  const image = new Image();
+  const url = URL.createObjectURL(blob);
+  image.src = url;
+  try {
+    await image.decode();
+    return image;
+  } catch {
+    return await createImageBitmap(blob);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function begin() {
+  if (!photo) return;
+  worker?.terminate();
+  const { rows, cols } = gridFor(photo, Number($("count").value));
+  total = rows * cols;
+  steps = [];
+  due = 0;
+  setPaused(false);
+  enter("photo");
+  $("progress").value = 0;
+  say(`Cutting into ${total} pieces…`);
+  table.setPhoto(photo, rows, cols);
+  worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
+  worker.onmessage = ({ data }) => {
+    if (data.kind === "error") {
+      enter("idle");
+      say(data.message);
+    } else steps.push(data);
+  };
+  worker.onerror = () => {
+    enter("idle");
+    say("The solver could not start in this browser.");
+  };
+  const { width, height } = photo;
+  const { data } = photo.getContext("2d").getImageData(0, 0, width, height);
+  const seed = Math.floor(Math.random() * 1e9);
+  worker.postMessage({ photo: { width, height, data }, rows, cols, rotate: $("rotate").checked, seed });
+}
+
+function enter(next) {
+  stage = next;
+  clock = 0;
+}
+
+function advance(dt) {
+  clock += dt;
+  if (stage === "photo" && clock > SHOW_PHOTO && steps[0]?.kind === "cut") {
+    table.cut(steps.shift());
+    enter("cut");
+  } else if (stage === "cut" && clock > SHOW_CUT) {
+    table.scatter();
+    say(`${total} loose pieces`);
+    enter("pieces");
+  } else if (stage === "pieces" && clock > SHOW_PIECES) {
+    enter("solving");
+    if (!steps.length) say("Comparing edges…");
+  } else if (stage === "solving") {
+    due = Math.min(due + dt * Math.max(3, total / SOLVE_TIME) * 2 ** $("speed").value, 50);
+    while (due >= 1 && steps.length && stage === "solving") {
+      due--;
+      show(steps.shift());
+    }
+  }
+}
+
+function show(step) {
+  table.apply(step);
+  const joined = total - table.groups.size + 1;
+  $("progress").value = joined / total;
+  if (step.kind === "join") say(`Fixing the matches it is surest of. ${table.groups.size} parts left`);
+  if (step.kind === "fill") say(`Filling gaps with the best match left. ${table.groups.size - 1} to go`);
+  if (step.kind === "swap") say("Swapping pieces that fit better in each other's place");
+  if (step.kind === "release") {
+    say("Keeping what is confirmed, letting go of the rest");
+    due = -Math.max(3, total / SOLVE_TIME); // a pause of about a second
+  }
+  if (step.kind === "done") {
+    const checks = `It compared ${(step.checks * 100).toFixed(1)}% of all edge pairs.`;
+    const seams = Math.floor(step.neighbours * 100);
+    say(step.neighbours === 1 ? `Solved, all ${total} pieces. ${checks}`
+      : `Done, ${seams}% of the seams right. Wrong ones are red. ${checks}`);
+    enter("done");
+  }
+}
+
+let last = performance.now();
+function tick(now) {
+  const dt = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  if (!paused) {
+    advance(dt);
+    table.frame(dt);
+  }
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+
+function setPaused(value) {
+  paused = value;
+  $("pause").textContent = paused ? "Continue" : "Pause";
+}
+
+// Camera: phones have a camera app that a file input can open. Elsewhere, a live view.
+const phone = matchMedia("(pointer: coarse)").matches;
+$("camera").hidden = !phone;
+if (phone) $("take").tabIndex = -1;
+let stream;
+async function take() {
+  try {
+    tell("Waiting for the camera. If the page reloads, press Take photo again.");
+    stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1920 } } });
+    $("video").srcObject = stream;
+    $("viewfinder").showModal();
+    tell("");
+  } catch (error) {
+    tell(`The camera did not open (${error.name}). Use Choose photo instead.`);
+  }
+}
+function closeCamera() {
+  for (const track of stream?.getTracks() ?? []) track.stop();
+  $("viewfinder").close();
+}
+$("take").addEventListener("click", take);
+$("cancel").addEventListener("click", closeCamera);
+$("viewfinder").addEventListener("cancel", closeCamera);
+$("snap").addEventListener("click", () => {
+  const video = $("video");
+  if (!video.videoWidth) return; // no picture yet
+  const canvas = document.createElement("canvas");
+  canvas.width = video.videoWidth;
+  canvas.height = video.videoHeight;
+  canvas.getContext("2d").drawImage(video, 0, 0);
+  closeCamera();
+  canvas.toBlob(open, "image/png");
+});
+
+for (const id of ["camera", "file"]) {
+  $(id).addEventListener("change", async () => {
+    const [file] = $(id).files;
+    if (file) await open(file);
+    else tell("No photo came back. Try Choose photo instead.");
+    $(id).value = ""; // so the same file can be picked again
+  });
+  $(id).addEventListener("cancel", () => tell("No photo came back. Try Choose photo instead."));
+}
+$("pause").addEventListener("click", () => setPaused(!paused));
+for (const [id, event] of [["again", "click"], ["count", "change"], ["rotate", "change"]]) {
+  $(id).addEventListener(event, begin);
+}
+$("form").addEventListener("submit", (e) => e.preventDefault());
+
+// Settings survive a republish of this page. The photo does not leave the device.
+const hot = window.claude?.hot;
+hot?.snapshot(() => ({ count: $("count").value, speed: $("speed").value, rotate: $("rotate").checked }));
+async function start(saved = {}) {
+  if (saved.count) $("count").value = saved.count;
+  if (saved.speed) $("speed").value = saved.speed;
+  if (saved.rotate !== undefined) $("rotate").checked = saved.rotate;
+  try {
+    const sample = await (await fetch("./sample.jpg")).blob();
+    if (!photo) open(sample); // unless the viewer was quicker with their own
+  } catch {
+    if (!photo) say("Take or choose a photo to start.");
+  }
+}
+if (hot?.ready) hot.ready(start); else start(hot?.data);
+</script>
+</body>
+</html>
