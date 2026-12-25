@@ -1,5 +1,8 @@
 // Do two edges fit, and which edges are worth checking?
 // Edge number = piece * 4 + side.
+//
+// Phones close a page that takes too much memory, so what is remembered here goes in compact
+// arrays of a fixed size (about 46 MB for 600 pieces), however hard the photo is.
 
 const SEGMENTS = 4;
 
@@ -20,23 +23,22 @@ export class Edges {
     }
     this.sketches = this.strips.map((s) => sketch(s, size));
     this.mateSketches = this.mates.map((s) => sketch(s, size));
-    this.known = new Map();
-    this.limits = new Map();
-    this.order = new Map();
+    // Fits found so far, one per pair a < b. -1 = not checked yet.
+    this.known = new Float32Array((this.count * (this.count - 1)) / 2).fill(-1);
+    this.limits = [];
+    this.order = [];
     this.bests = new Map();
   }
 
   /** The fit test: mean squared colour difference along the seam. 0 = identical colours. */
   fit(a, b) {
     if (a > b) [a, b] = [b, a];
-    const key = a * this.count + b;
-    let value = this.known.get(key);
-    if (value === undefined) {
+    const key = (b * (b - 1)) / 2 + a;
+    if (this.known[key] < 0) {
       this.checks++;
-      value = distance(this.strips[a], this.mates[b]) / this.size;
-      this.known.set(key, value);
+      this.known[key] = distance(this.strips[a], this.mates[b]) / this.size;
     }
-    return value;
+    return this.known[key];
   }
 
   /**
@@ -46,27 +48,29 @@ export class Edges {
    * a difference, so sketches that differ rule a pair out without a full check.
    */
   lowerLimits(a) {
-    let limits = this.limits.get(a);
-    if (!limits) {
-      limits = Float64Array.from(this.mateSketches, (m) => distance(this.sketches[a], m));
-      this.limits.set(a, limits);
+    if (!this.limits[a]) {
+      const limits = new Float32Array(this.count);
+      for (let b = 0; b < this.count; b++) {
+        // A hair lower, so rounding can't lift it above the fit.
+        limits[b] = distance(this.sketches[a], this.mateSketches[b]) * 0.999999;
+      }
+      this.limits[a] = limits;
     }
-    return limits;
+    return this.limits[a];
   }
 
   /** Every edge that could face edge a, most promising first. */
   ranked(a) {
-    let order = this.order.get(a);
-    if (!order) {
+    if (!this.order[a]) {
       const limits = this.lowerLimits(a);
       // Pieces that are not turned: a top only meets a bottom, a left only a right.
       const [start, step] = this.rotated ? [0, 1] : [(a + 2) % 4, 4];
-      order = Int32Array.from({ length: this.count / step }, (_, i) => start + i * step)
+      const all = new Uint16Array(this.count / step).map((_, i) => start + i * step);
+      this.order[a] = all
         .filter((b) => b >> 2 !== a >> 2)
         .sort((x, y) => limits[x] - limits[y]);
-      this.order.set(a, order);
     }
-    return order;
+    return this.order[a];
   }
 
   /** The best fit edge a has with any edge at all. */
@@ -116,7 +120,7 @@ export function clarity(best) {
 
 function readStrip(piece, size, side) {
   const last = size - 1;
-  const strip = new Float64Array(size * 3);
+  const strip = new Uint8Array(size * 3);
   for (let i = 0; i < size; i++) {
     const [y, x] = [[0, i], [i, last], [last, last - i], [last - i, 0]][side];
     for (let c = 0; c < 3; c++) strip[i * 3 + c] = piece[(y * size + x) * 3 + c];
@@ -125,7 +129,7 @@ function readStrip(piece, size, side) {
 }
 
 function reversed(strip) {
-  const out = new Float64Array(strip.length);
+  const out = new Uint8Array(strip.length);
   for (let i = 0; i < strip.length; i += 3) {
     out.set(strip.subarray(i, i + 3), strip.length - 3 - i);
   }

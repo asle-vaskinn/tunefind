@@ -100,6 +100,7 @@ class Matcher {
   constructor(board, edges) {
     this.board = board;
     this.edges = edges;
+    this.scratch = new Float64Array(edges.count);
     this.found = new Map(); // gap key -> its two best matches
   }
 
@@ -154,11 +155,12 @@ class Matcher {
     let candidates = edges.ranked(first);
     let limitOf = (b) => edges.lowerLimits(first)[b];
     if (gap.edges.length > 1) {
-      const limits = new Map();
+      const limits = this.scratch;
       const limit = over((a, b) => edges.lowerLimits(a)[b]);
-      for (const b of candidates) if (this.open[b]) limits.set(b, limit(b));
-      limitOf = (b) => limits.get(b);
-      candidates = [...limits.keys()].sort((x, y) => limits.get(x) - limits.get(y));
+      candidates = candidates.filter((b) => this.open[b]);
+      for (const b of candidates) limits[b] = limit(b);
+      limitOf = (b) => limits[b];
+      candidates.sort((x, y) => limits[x] - limits[y]);
     }
     const fit = over((a, b) => edges.fit(a, b));
     return cheapestTwo(candidates, limitOf, (b) =>

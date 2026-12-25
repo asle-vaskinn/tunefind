@@ -69,7 +69,7 @@ import { gridFor } from "./simulator.js";
 import { Table } from "./table.js";
 
 const $ = (id) => document.getElementById(id);
-const MAX_SIDE = 1600;
+const MAX_SIDE = 1280; // plenty for a screen, and keeps memory low on phones
 const SHOW_PHOTO = 1.0; // seconds the photo is shown, then the cut, then the pieces
 const SHOW_CUT = 0.8;
 const SHOW_PIECES = 2.0;
@@ -98,6 +98,9 @@ async function open(blob) {
     canvas.width = Math.round(image.width * scale);
     canvas.height = Math.round(image.height * scale);
     canvas.getContext("2d", { willReadFrequently: true }).drawImage(image, 0, 0, canvas.width, canvas.height);
+    // Let go of the full photo now: 24 megapixels take about 100 MB.
+    if (image.close) image.close();
+    else image.src = "";
     photo = canvas;
     tell("");
     begin();
@@ -109,14 +112,15 @@ async function open(blob) {
 /** Two ways to read a photo, as browsers differ in what they support. */
 async function decode(blob) {
   const image = new Image();
-  image.src = URL.createObjectURL(blob);
+  const url = URL.createObjectURL(blob);
+  image.src = url;
   try {
     await image.decode();
     return image;
   } catch {
     return await createImageBitmap(blob);
   } finally {
-    URL.revokeObjectURL(image.src);
+    URL.revokeObjectURL(url);
   }
 }
 
@@ -165,6 +169,7 @@ function advance(dt) {
     enter("pieces");
   } else if (stage === "pieces" && clock > SHOW_PIECES) {
     enter("solving");
+    if (!steps.length) say("Comparing edges…");
   } else if (stage === "solving") {
     due = Math.min(due + dt * Math.max(3, total / SOLVE_TIME) * 2 ** $("speed").value, 50);
     while (due >= 1 && steps.length && stage === "solving") {
