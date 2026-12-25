@@ -11,6 +11,9 @@
 // When nothing more can be joined, the largest group takes in what is left piece by piece.
 // Then the whole is reviewed: parts confirmed from several sides stay fixed, the rest is
 // released, and the loop starts over, for as long as the seams as a whole get better.
+//
+// Last, the worst fitting pieces of the best result try each other's places. Doing that
+// inside the loop makes results worse: it hides what the review should release.
 
 import { cheapestTwo, clarity, Edges } from "./edges.js";
 import { STEP } from "./simulator.js";
@@ -22,14 +25,16 @@ const MARGIN = 0.02;
 // A seam is good if neither edge has a fit elsewhere below this share of the seam's.
 const GOOD = 0.5;
 const MAX_REVIEWS = 5;
+// How many of the worst fitting pieces try to swap places.
+const MAX_SWAPPERS = 60;
 
 /**
  * Returns { placement, checks, reviews }: placement[i] = [row, col, turns].
  *
  * onStep, if given, is told every change as { kind, seam, groups }. kind is "join", "fill",
- * "release" or "done", seam the pair of edges matched (join and fill), and groups the pieces
- * that moved, as lists of [piece, row, col, turns]. The first group listed for a join or
- * fill is put with the piece of seam[0]; those listed for a release or done stand alone.
+ * "swap", "release", "best" (back to the best result so far) or "done", and groups the
+ * pieces that moved, as lists of [piece, row, col, turns]. seam is the pair of edges matched by a join, fill or swap: the
+ * pieces go with the piece of seam[0]. In the other kinds each list is a group of its own.
  */
 export function solve(puzzle, onStep = () => {}) {
   const edges = new Edges(puzzle);
@@ -49,8 +54,11 @@ export function solve(puzzle, onStep = () => {}) {
     if (!board.regroup(confirmed(board, edges))) break;
     reviews++;
   }
-  onStep({ kind: "done", groups: [best.placement.map((place, q) => [q, ...place])] });
-  return { placement: best.placement, checks: edges.checks, reviews };
+  board.arrange(best.placement);
+  swap(board, edges);
+  const placement = board.place;
+  onStep({ kind: "done", groups: [placement.map((place, q) => [q, ...place])] });
+  return { placement, checks: edges.checks, reviews };
 }
 
 /**
@@ -245,6 +253,13 @@ class Board {
     return this.fitsFrame(box) ? moved : null;
   }
 
+  /** Lay all pieces as one group, as given. */
+  arrange(placement) {
+    const group = { cells: new Map(), box: [0, 0, 0, 0] };
+    placement.forEach((place, q) => this.put(q, group, place));
+    this.onStep({ kind: "best", groups: [placement.map((place, q) => [q, ...place])] });
+  }
+
   /** The edge of a piece that points in a direction. */
   edgeTowards(piece, direction) {
     return piece * 4 + ((direction - this.place[piece][2] + 4) % 4);
@@ -255,6 +270,16 @@ class Board {
     const { direction, cell } = this.facing(edge);
     const q = this.group[edge >> 2].cells.get(id(...cell));
     return q === undefined ? undefined : this.edgeTowards(q, (direction + 2) % 4);
+  }
+
+  /** The seams around one piece, as pairs of edges, its own first. */
+  seamsOf(piece) {
+    const seams = [];
+    for (let a = piece * 4; a < piece * 4 + 4; a++) {
+      const b = this.edgeFacing(a);
+      if (b !== undefined) seams.push([a, b]);
+    }
+    return seams;
   }
 
   /** Every seam on the board, as pairs of edges. */
@@ -338,6 +363,73 @@ function fill(board, edges) {
     const edge = piece * 4 + ((gap.directions[0] - turns + 4) % 4);
     board.join("fill", [gap.edges[0], edge], [[piece, [...gap.cell, turns]]]);
     loose.delete(piece);
+  }
+}
+
+/**
+ * Let the worst fitting pieces swap places or turn on the spot, best improvement first, for
+ * as long as the seams as a whole get better. Expects all pieces in one group.
+ */
+function swap(board, edges) {
+  const doubt = (q) => {
+    const seams = board.seamsOf(q);
+    return mean(seams, ([a, b]) => 1 - edges.quality(a, b));
+  };
+  const pieces = [...board.place.keys()].filter((q) => board.seamsOf(q).length);
+  const worst = pieces
+    .map((q) => ({ q, doubt: doubt(q) }))
+    .filter((x) => x.doubt > 0)
+    .sort((x, y) => y.doubt - x.doubt)
+    .slice(0, MAX_SWAPPERS)
+    .map((x) => x.q);
+  const turns = edges.rotated ? [0, 1, 2, 3] : [0];
+
+  // Fit of piece p if it lay in q's place, for its best turn.
+  const tryIn = (p, q) => {
+    const [r, c] = board.place[q];
+    const { edges: around, directions } = board.gap(board.group[q], [r, c]);
+    let best = { cost: Infinity };
+    for (const k of turns) {
+      let cost = 0;
+      around.forEach((a, i) => {
+        // Next to itself: p leaves that place, so q's own edge is what it would meet.
+        if (a >> 2 !== p) cost += edges.fit(a, p * 4 + ((directions[i] - k + 4) % 4));
+      });
+      if (cost < best.cost) best = { cost, place: [r, c, k] };
+    }
+    return best;
+  };
+  const costNow = (...qs) => {
+    const seams = new Map(qs.flatMap((q) => board.seamsOf(q)).map((s) => [Math.min(...s), s]));
+    let cost = 0;
+    for (const [a, b] of seams.values()) cost += edges.fit(a, b);
+    return cost;
+  };
+  const move = (moves) => moves.forEach(([q, place]) => board.put(q, board.group[q], place));
+
+  for (let i = 0; i < worst.length * 2; i++) {
+    let best = { gain: 1e-3 }; // more than rounding
+    for (const [i, p] of worst.entries()) {
+      for (const q of worst.slice(i)) {
+        const moves = [[p, tryIn(p, q).place]];
+        if (q !== p) moves.push([q, tryIn(q, p).place]);
+        // Measured in place, as the two may be neighbours.
+        const before = moves.map(([x]) => [x, board.place[x]]);
+        const cost = costNow(p, q);
+        move(moves);
+        const gain = cost - costNow(p, q);
+        move(before);
+        if (gain > best.gain) best = { gain, moves };
+      }
+    }
+    if (!best.moves) return;
+    move(best.moves);
+    const [seam] = board.seamsOf(best.moves[0][0]);
+    board.onStep({
+      kind: "swap",
+      seam,
+      groups: [best.moves.map(([q, place]) => [q, ...place])],
+    });
   }
 }
 

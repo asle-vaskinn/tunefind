@@ -77,6 +77,40 @@ describe("solver", () => {
     expect(checks).toBeLessThan(allChecks(puzzle) / 2);
   });
 
+  it("ends with no better place for any two pieces to swap", () => {
+    const flat = fakePhoto(480, 320, 7); // nearly plain, with a little noise
+    const random = randomizer(9);
+    flat.data.forEach((v, i) => {
+      if (i % 4 < 3) flat.data[i] = 180 + (v - 128) * 0.12 + random() * 6;
+    });
+    const puzzle = makePuzzle(flat, 8, 12, { seed: 4 });
+    const edges = new Edges(puzzle);
+    const at = (place) => new Map(place.map(([r, c, k], q) => [r * 100 + c, [q, k]]));
+    const cost = (place) => {
+      const cells = at(place);
+      let sum = 0;
+      place.forEach(([r, c, k], q) => {
+        for (const [d, cell] of [[1, r * 100 + c + 1], [2, r * 100 + 100 + c]]) {
+          const other = cells.get(cell);
+          if (!other) continue;
+          sum += edges.fit(q * 4 + ((d - k + 4) % 4), other[0] * 4 + ((d + 6 - other[1]) % 4));
+        }
+      });
+      return sum;
+    };
+    const kinds = new Set();
+    const { placement } = solve(puzzle, (s) => kinds.add(s.kind));
+    expect(kinds).toContain("swap");
+    const now = cost(placement);
+    for (let p = 0; p < placement.length; p++) {
+      for (let q = p + 1; q < placement.length; q++) {
+        const swapped = [...placement];
+        [swapped[p], swapped[q]] = [placement[q], placement[p]];
+        expect(cost(swapped)).toBeGreaterThan(now - 0.01);
+      }
+    }
+  });
+
   it("reports steps that lead to the answer, and moves nothing it does not report", () => {
     const puzzle = makePuzzle(photo, 6, 9, { seed: 4 });
     const place = puzzle.pieces.map(() => [0, 0, 0]);

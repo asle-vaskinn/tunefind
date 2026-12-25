@@ -236,14 +236,17 @@ export class Table {
       context.stroke();
     };
     const ratio = devicePixelRatio || 1;
-    const bleed = 0.4 / s; // hides hairlines between joined pieces
+    // Joined pieces overlap by a hair, or the table shines through between them.
+    const bleed = ratio / s;
     for (const p of this.order ?? this.pieces) {
       const [row, col, turned] = this.truth[p.i];
       onto(p, p.angle - turned);
-      const at = -0.5 - bleed;
       const { size } = this;
+      const [up, right, down, left] = [0, 1, 2, 3].map((side) =>
+        p.open[(side - turned + 4) % 4] ? 0.5 : 0.5 + bleed,
+      );
       const [sx, sy] = [this.left + col * size, this.top + row * size];
-      context.drawImage(photo, sx, sy, size, size, at, at, 1 + 2 * bleed, 1 + 2 * bleed);
+      context.drawImage(photo, sx, sy, size, size, -left, -up, left + right, up + down);
       context.strokeStyle = "rgb(16 34 58 / .75)";
       line(p, [0, 1, 2, 3].filter((side) => p.open[side]), ratio);
     }

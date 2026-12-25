@@ -185,6 +185,7 @@ function show(step) {
   $("progress").value = joined / total;
   if (step.kind === "join") say(`Fixing the matches it is surest of. ${table.groups.size} parts left`);
   if (step.kind === "fill") say(`Filling gaps with the best match left. ${table.groups.size - 1} to go`);
+  if (step.kind === "swap") say("Swapping pieces that fit better in each other's place");
   if (step.kind === "release") {
     say("Keeping what is confirmed, letting go of the rest");
     due = -Math.max(3, total / SOLVE_TIME); // a pause of about a second
