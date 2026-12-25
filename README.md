@@ -30,12 +30,15 @@ or your own recording with
 
 ## Jigsaw
 
-`jigsaw/` is separate from the app: it cuts a photo into square pieces, shuffles and turns them,
-and puts them back together from the colours along the edges. It reports numbers, not pictures.
+`jigsaw/` is separate from the app: take a photo, see it cut into shuffled and turned pieces,
+and watch the solver put it back together from the colours along the edges.
 
 - `simulator.js` cuts, shuffles and grades.
-- `edges.js` holds the fit test (`fit`) and picks which edges are worth testing (`bestTwo`).
-- `solver.js` assembles.
-- `index.html` runs it in the browser: `npm run dev`, then open `/jigsaw/index.html`.
+- `edges.js` holds the fit test (`fit`) and picks which edges are worth testing (`ranked`,
+  `cheapestTwo`).
+- `solver.js` assembles in a loop: fix the joins it is surest of, let those restrict the next
+  choices, then review the whole and release what is not confirmed.
+- `table.js` draws the pieces and plays back the solver's steps.
+- `index.html` is the page: `npm run dev`, then open `/jigsaw/index.html`.
 
 `sample.jpg` is the CC0 coffee photo from scikit-image. `npm test` covers the jigsaw too.

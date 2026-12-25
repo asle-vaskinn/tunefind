@@ -22,6 +22,8 @@ export class Edges {
     this.mateSketches = this.mates.map((s) => sketch(s, size));
     this.known = new Map();
     this.limits = new Map();
+    this.order = new Map();
+    this.bests = new Map();
   }
 
   /** The fit test: mean squared colour difference along the seam. 0 = identical colours. */
@@ -52,31 +54,51 @@ export class Edges {
     return limits;
   }
 
-  /**
-   * The two best fits for edge a, as [{ fit, edge }], among edges where allowed(b).
-   *
-   * Checks the most promising edges first and stops once no edge left can beat the second
-   * best, so the answer is the same as when checking them all.
-   */
-  bestTwo(a, allowed) {
-    const limits = this.lowerLimits(a);
-    const candidates = [];
-    // Pieces that are not turned: a top only meets a bottom, a left only a right.
-    const start = this.rotated ? 0 : (a + 2) % 4;
-    for (let b = start; b < this.count; b += this.rotated ? 1 : 4) {
-      if (allowed(b)) candidates.push(b);
+  /** Every edge that could face edge a, most promising first. */
+  ranked(a) {
+    let order = this.order.get(a);
+    if (!order) {
+      const limits = this.lowerLimits(a);
+      // Pieces that are not turned: a top only meets a bottom, a left only a right.
+      const [start, step] = this.rotated ? [0, 1] : [(a + 2) % 4, 4];
+      order = Int32Array.from({ length: this.count / step }, (_, i) => start + i * step)
+        .filter((b) => b >> 2 !== a >> 2)
+        .sort((x, y) => limits[x] - limits[y]);
+      this.order.set(a, order);
     }
-    candidates.sort((x, y) => limits[x] - limits[y]);
-    return cheapestTwo(candidates, (b) => limits[b], (b) => ({ fit: this.fit(a, b), edge: b }));
+    return order;
+  }
+
+  /** The best fit edge a has with any edge at all. */
+  best(a) {
+    let best = this.bests.get(a);
+    if (best === undefined) {
+      const limits = this.lowerLimits(a);
+      const found = cheapestTwo(this.ranked(a), (b) => limits[b], (b) => ({ fit: this.fit(a, b) }));
+      best = found.length ? found[0].fit : Infinity;
+      this.bests.set(a, best);
+    }
+    return best;
+  }
+
+  /** How well a seam compares to the best its two edges could have: 1 = none better, 0 = bad. */
+  quality(a, b) {
+    return (Math.min(this.best(a), this.best(b)) + 1) / (this.fit(a, b) + 1);
   }
 }
 
-/** The two lowest results of check(), skipping what limitOf() proves can't be among them. */
+/**
+ * The two lowest results of check(), which returns { fit, ... } or null for "not possible".
+ *
+ * Takes candidates by rising lower limit and stops once none left can beat the second best,
+ * so the answer is the same as when checking them all.
+ */
 export function cheapestTwo(sorted, limitOf, check) {
   let best = [];
   for (const candidate of sorted) {
     if (best.length === 2 && limitOf(candidate) >= best[1].fit) break;
-    best = [...best, check(candidate)].sort((x, y) => x.fit - y.fit).slice(0, 2);
+    const result = check(candidate);
+    if (result) best = [...best, result].sort((x, y) => x.fit - y.fit).slice(0, 2);
   }
   return best;
 }

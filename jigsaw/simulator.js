@@ -32,9 +32,16 @@ export function makePuzzle(photo, rows, cols, { rotate = true, seed = 0 } = {}) 
   return { pieces, size, rows, cols, rotated: rotate, truth };
 }
 
+/** Rows and columns giving about `count` square pieces for a photo of this shape. */
+export function gridFor(photo, count) {
+  const rows = Math.max(1, Math.round(Math.sqrt((count * photo.height) / photo.width)));
+  return { rows, cols: Math.max(1, Math.round(count / rows)) };
+}
+
 /**
  * Shares 0..1: `neighbours` = true seams found, `position` = pieces in the right place.
  * A solver can't know which way up a turned puzzle goes, so the best of four turns counts.
+ * `upright` is the placement turned that way, and `wrong` lists its false seams as [a, b].
  */
 export function grade(puzzle, placement) {
   const seams = seamsOf(puzzle.truth);
@@ -42,19 +49,22 @@ export function grade(puzzle, placement) {
   let hits = 0;
   for (const s of seams) if (found.has(s)) hits++;
 
-  let position = 0;
+  let position = -1;
+  let upright;
   let p = placement;
   for (let turn = 0; turn < 4; turn++) {
     const r0 = Math.min(...p.map((x) => x[0]));
     const c0 = Math.min(...p.map((x) => x[1]));
-    const right = p.filter(([r, c, k], i) => {
-      const t = puzzle.truth[i];
-      return r - r0 === t[0] && c - c0 === t[1] && k === t[2];
-    }).length;
-    position = Math.max(position, right / p.length);
+    p = p.map(([r, c, k]) => [r - r0, c - c0, k]);
+    const right = p.filter((place, i) => place.every((v, j) => v === puzzle.truth[i][j]));
+    if (right.length / p.length > position) {
+      position = right.length / p.length;
+      upright = p;
+    }
     p = p.map(([r, c, k]) => [c, -r, (k + 1) % 4]);
   }
-  return { neighbours: seams.size ? hits / seams.size : 1, position };
+  const wrong = [...found].filter((s) => !seams.has(s)).map((s) => s.split("-").map(Number));
+  return { neighbours: seams.size ? hits / seams.size : 1, position, upright, wrong };
 }
 
 /** Every pair of touching edges as "a-b" (edge = piece * 4 + side, a < b). */

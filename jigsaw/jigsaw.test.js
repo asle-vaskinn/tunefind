@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { allChecks, Edges } from "./edges.js";
+import { allChecks, cheapestTwo, Edges } from "./edges.js";
 import { grade, makePuzzle, randomizer } from "./simulator.js";
 import { solve } from "./solver.js";
 
@@ -31,9 +31,9 @@ const photo = fakePhoto(240, 160);
 describe("simulator", () => {
   it("grades the true placement 100 %, also when turned as a whole", () => {
     const puzzle = makePuzzle(photo, 4, 6, { seed: 3 });
-    expect(grade(puzzle, puzzle.truth)).toEqual({ neighbours: 1, position: 1 });
+    expect(grade(puzzle, puzzle.truth)).toMatchObject({ neighbours: 1, position: 1, wrong: [] });
     const turned = puzzle.truth.map(([r, c, k]) => [c, -r, (k + 1) % 4]);
-    expect(grade(puzzle, turned)).toEqual({ neighbours: 1, position: 1 });
+    expect(grade(puzzle, turned)).toMatchObject({ neighbours: 1, position: 1, wrong: [] });
   });
 
   it("grades a wrong placement low", () => {
@@ -55,13 +55,14 @@ describe("edges", () => {
     const smart = new Edges(puzzle);
     const full = new Edges(puzzle);
     for (let a = 0; a < smart.count; a++) {
-      const other = (b) => b >> 2 !== a >> 2;
       const all = [];
       for (let b = 0; b < full.count; b++) {
-        if (other(b) && (rotate || b % 4 === (a + 2) % 4)) all.push(full.fit(a, b));
+        if (b >> 2 !== a >> 2 && (rotate || b % 4 === (a + 2) % 4)) all.push(full.fit(a, b));
       }
       all.sort((x, y) => x - y);
-      expect(smart.bestTwo(a, other).map((x) => x.fit)).toEqual(all.slice(0, 2));
+      const limits = smart.lowerLimits(a);
+      const best = cheapestTwo(smart.ranked(a), (b) => limits[b], (b) => ({ fit: smart.fit(a, b) }));
+      expect(best.map((x) => x.fit)).toEqual(all.slice(0, 2));
     }
     expect(full.checks).toBe(allChecks(puzzle));
     expect(smart.checks).toBeLessThan(full.checks / 2);
@@ -72,8 +73,31 @@ describe("solver", () => {
   it.each([true, false])("solves a puzzle with few checks (rotate %s)", (rotate) => {
     const puzzle = makePuzzle(photo, 6, 9, { rotate, seed: 4 });
     const { placement, checks } = solve(puzzle);
-    expect(grade(puzzle, placement)).toEqual({ neighbours: 1, position: 1 });
+    expect(grade(puzzle, placement)).toMatchObject({ neighbours: 1, position: 1, wrong: [] });
     expect(checks).toBeLessThan(allChecks(puzzle) / 2);
+  });
+
+  it("reports steps that lead to the answer, and moves nothing it does not report", () => {
+    const puzzle = makePuzzle(photo, 6, 9, { seed: 4 });
+    const place = puzzle.pieces.map(() => [0, 0, 0]);
+    const groupOf = puzzle.pieces.map((_, i) => i);
+    let next = place.length;
+    const kinds = [];
+    const { placement } = solve(puzzle, ({ kind, seam, groups }) => {
+      kinds.push(kind);
+      for (const group of groups) {
+        const target = seam ? groupOf[seam[0] >> 2] : next++;
+        for (const [q, ...to] of group) {
+          place[q] = to;
+          groupOf[q] = target;
+        }
+      }
+      const cells = place.map(([r, c], i) => `${groupOf[i]}:${r},${c}`);
+      expect(new Set(cells).size).toBe(place.length); // never two pieces in one spot
+    });
+    expect(kinds[0]).toBe("join");
+    expect(kinds.at(-1)).toBe("done");
+    expect(place).toEqual(placement);
   });
 
   it.each([[1, 1], [1, 5], [2, 2]])("handles %i × %i", (rows, cols) => {

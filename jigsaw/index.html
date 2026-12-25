@@ -3,162 +3,245 @@
 <head>
 <meta charset="utf-8">
 <title>Jigsaw solver</title>
-<meta name="claude:search" content="A jigsaw puzzle simulator and solver. Pick a photo, choose rows and columns, and the page cuts it into square pieces, shuffles and turns them, and reassembles them by comparing colours along the edges. It reports the share of seams solved, edge checks made and time, as numbers on a sky blue band, with a table of past runs.">
+<meta name="claude:search" content="A jigsaw puzzle solver to watch. Take or choose a photo, and the page cuts it into square pieces, scatters and turns them on a sky blue table, then puts the puzzle back together piece by piece by matching colours along the edges. Each new match lights up orange. Has piece count, speed, pause and shuffle controls.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Outfit:wght@600&display=swap">
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#fff,#0b1726);--ink:light-dark(#10223a,#eaf3fa);--band:light-dark(#4fb3e8,#14527a);--line:light-dark(#10223a33,#eaf3fa33);--hot:#ff7a1a}
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0b1726);--ink:light-dark(#10223a,#eaf3fa);--table:light-dark(#4fb3e8,#14527a);--hot:#ff7a1a}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
-section{padding:clamp(24px,4vw,48px) max(16px,5vw)}
-section>*{max-width:1100px;margin-inline:auto}
-#result{background:var(--band)}
-h1,h2,output,dd{font-family:Outfit,system-ui,sans-serif;font-weight:600;line-height:1.05;margin:0}
-h1{font-size:32px}h2{font-size:24px;margin-bottom:12px}
-output{display:block;font-size:clamp(72px,17vw,168px);margin-top:20px;font-variant-numeric:tabular-nums}
-#status{margin:4px auto 28px;max-width:1100px;font-size:17px;min-height:1.5em}
-dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:20px;margin-block:0}
-dl div{display:flex;flex-direction:column-reverse;justify-content:flex-end}
-dd{font-size:32px}
-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:16px;align-items:end}
-form label{display:grid;gap:4px}
-.wide{grid-column:1/-1}
-input:not([type=checkbox]),button{font:inherit;color:inherit;width:100%;min-height:44px;padding:8px 12px;border:1px solid var(--ink);border-radius:6px;background:var(--bg)}
-form .check{display:flex;align-items:center;gap:10px;min-height:44px}
+html,body{height:100%}
+body{margin:0;display:flex;flex-direction:column;background:var(--table);color:var(--ink);font:16px/1.4 Inter,system-ui,sans-serif;overflow-x:clip}
+header{padding:14px max(16px,3vw) 8px;display:flex;flex-wrap:wrap;gap:2px 24px;align-items:baseline}
+h1{font:600 32px/1.05 Outfit,system-ui,sans-serif;margin:0}
+#status{margin:0;min-height:1.4em}
+canvas{flex:1 1 320px;min-height:320px;width:100%;display:block}
+progress{appearance:none;display:block;width:100%;height:6px;border:0;background:#10223a33}
+progress::-webkit-progress-bar{background:#10223a33}
+progress::-webkit-progress-value{background:var(--hot)}
+progress::-moz-progress-bar{background:var(--hot)}
+form{background:var(--bg);padding:12px max(16px,3vw) 16px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+form>*{flex:1 1 130px}
+label{display:flex;align-items:center;gap:10px;min-height:44px}
+button,select{font:inherit;color:inherit;min-height:44px;padding:8px 14px;border:1px solid var(--ink);border-radius:6px;background:var(--bg);flex:1;cursor:pointer}
+form>button{flex:1 1 130px}
+.main{background:var(--hot);border-color:var(--hot);color:#10223a;font-weight:600}
 input[type=checkbox]{width:22px;height:22px;accent-color:var(--hot);flex:none}
-button{background:var(--hot);color:#10223a;border-color:var(--hot);font-weight:600;cursor:pointer}
+input[type=range]{accent-color:var(--hot);flex:1;height:44px}
 :focus-visible{outline:3px solid var(--ink);outline-offset:2px}
-.scroll{overflow-x:auto}
-table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
-th,td{text-align:right;padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
-th:first-child,td:first-child{text-align:left;padding-left:0}
-p{max-width:68ch;margin-block:0 12px}#how p{margin-inline:auto;max-width:1100px}
+dialog{border:0;padding:16px;border-radius:10px;background:var(--bg);color:var(--ink);width:min(720px,94vw)}
+dialog::backdrop{background:#0b1726cc}
+video{width:100%;max-height:65vh;background:#000;display:block;border-radius:6px}
+dialog div{display:flex;gap:12px;margin-top:12px}
 </style>
 </head>
 <body>
-<section id="result">
+<header>
   <h1>Jigsaw solver</h1>
-  <output id="score">–</output>
   <p id="status" role="status">Loading the sample photo…</p>
-  <dl>
-    <div><dt>Pieces in the right place</dt><dd id="position">–</dd></div>
-    <div><dt>Edge checks made</dt><dd id="checks">–</dd></div>
-    <div><dt>Share of all possible checks</dt><dd id="share">–</dd></div>
-    <div><dt>Solving time</dt><dd id="time">–</dd></div>
-  </dl>
-</section>
-<section>
-  <form id="form">
-    <label class="wide">Photo (stays on this device; a sample is used until you pick one)
-      <input id="photo" type="file" accept="image/*"></label>
-    <label>Rows <input id="rows" type="number" min="1" max="50" value="10" required></label>
-    <label>Columns <input id="cols" type="number" min="1" max="50" value="15" required></label>
-    <label>Shuffle number <input id="seed" type="number" min="0" value="1" required></label>
-    <label class="check"><input id="rotate" type="checkbox" checked> Turn pieces</label>
-    <button id="run">Cut, shuffle, solve</button>
-  </form>
-</section>
-<section>
-  <h2>Runs</h2>
-  <div class="scroll"><table>
-    <thead><tr><th>Puzzle</th><th>Seams</th><th>In place</th><th>Checks</th><th>Time</th></tr></thead>
-    <tbody id="runs"></tbody>
-  </table></div>
-</section>
-<section id="how">
-  <h2>How it solves</h2>
-  <p>Two edges fit when their colours, compared pixel by pixel along the seam, are close. To avoid comparing every edge with every other, each edge first gets a rough sketch of four average colours. The sketch proves most pairs can't be the best fit, so only promising ones get the full check.</p>
-  <p>Pieces are joined where the best fit clearly beats the runner-up, and doubtful ones wait. What remains goes where most neighbours are already in place.</p>
-</section>
+</header>
+<canvas id="table" role="img" aria-label="Puzzle pieces being put together"></canvas>
+<progress id="progress" max="1" value="0" aria-label="Pieces joined"></progress>
+<form id="form">
+  <button type="button" id="take" class="main">Take photo</button>
+  <button type="button" id="choose">Choose photo</button>
+  <button type="button" id="pause">Pause</button>
+  <button type="button" id="again">Shuffle again</button>
+  <label>Pieces
+    <select id="count"><option>24<option selected>96<option>150<option>250<option>400<option>600</select></label>
+  <label>Speed <input id="speed" type="range" min="-2" max="3" step="0.5" value="0"></label>
+  <label><input id="rotate" type="checkbox" checked> Turn pieces</label>
+</form>
+<input id="camera" type="file" accept="image/*" capture="environment" hidden>
+<input id="file" type="file" accept="image/*" hidden>
+<dialog id="viewfinder" aria-label="Camera">
+  <video id="video" autoplay playsinline muted></video>
+  <div><button type="button" id="snap" class="main">Take photo</button><button type="button" id="cancel">Cancel</button></div>
+</dialog>
 <script type="module">
+import { gridFor } from "./simulator.js";
+import { Table } from "./table.js";
+
 const $ = (id) => document.getElementById(id);
-const FIELDS = ["rows", "cols", "seed"];
-const MAX_PIECES = 1000;
-const MAX_SIDE = 3000;
-const percent = (x) => `${(Math.floor(x * 1000) / 10).toLocaleString("en")}%`;
-let photo, name = "Sample", worker, runs = [];
+const MAX_SIDE = 1600;
+const SHOW_PHOTO = 1.0; // seconds the photo is shown, then the cut, then the pieces
+const SHOW_CUT = 0.8;
+const SHOW_PIECES = 2.0;
+const SOLVE_TIME = 22; // about how long joining takes at normal speed
 
-async function read(blob) {
-  const image = await createImageBitmap(blob);
-  const scale = Math.min(1, MAX_SIDE / Math.max(image.width, image.height));
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.round(image.width * scale);
-  canvas.height = Math.round(image.height * scale);
-  const context = canvas.getContext("2d", { willReadFrequently: true });
-  context.drawImage(image, 0, 0, canvas.width, canvas.height);
-  const { width, height, data } = context.getImageData(0, 0, canvas.width, canvas.height);
-  return { width, height, data };
+const table = new Table($("table"));
+let photo; // canvas
+let worker;
+let steps = []; // from the solver, not yet shown
+let stage = "idle"; // photo, cut, pieces, solving, done
+let clock = 0; // seconds in this stage
+let due = 0; // steps due to be shown
+let paused = false;
+let total = 0;
+
+const say = (text) => ($("status").textContent = text);
+
+async function open(blob) {
+  try {
+    const image = await createImageBitmap(blob, { imageOrientation: "from-image" });
+    const scale = Math.min(1, MAX_SIDE / Math.max(image.width, image.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(image.width * scale);
+    canvas.height = Math.round(image.height * scale);
+    canvas.getContext("2d", { willReadFrequently: true }).drawImage(image, 0, 0, canvas.width, canvas.height);
+    photo = canvas;
+    begin();
+  } catch {
+    say("That file could not be read as a photo.");
+  }
 }
 
-function show(status, r) {
-  $("status").textContent = status;
-  $("score").textContent = r ? percent(r.neighbours) : "–";
-  $("position").textContent = r ? percent(r.position) : "–";
-  $("checks").textContent = r ? r.checks.toLocaleString("en") : "–";
-  $("share").textContent = r && r.all ? percent(r.checks / r.all) : "–";
-  $("time").textContent = r ? `${r.seconds.toFixed(2)} s` : "–";
-}
-
-function drawRuns() {
-  $("runs").replaceChildren(...runs.map((r) => {
-    const row = document.createElement("tr");
-    const cells = [r.label, percent(r.neighbours), percent(r.position),
-      r.all ? percent(r.checks / r.all) : "–", `${r.seconds.toFixed(2)} s`];
-    for (const text of cells) row.insertCell().textContent = text;
-    return row;
-  }));
-}
-
-function run() {
+function begin() {
   if (!photo) return;
   worker?.terminate();
-  const [rows, cols, seed] = FIELDS.map((f) => $(f).valueAsNumber);
-  const rotate = $("rotate").checked;
-  const pieces = rows * cols;
-  if (pieces > MAX_PIECES) return show(`That is ${pieces} pieces. The most this page takes is ${MAX_PIECES}.`);
-  show(`Solving ${pieces} pieces…`);
-  const label = `${name.slice(0, 24)}, ${rows} × ${cols}${rotate ? ", turned" : ""}`;
+  const { rows, cols } = gridFor(photo, Number($("count").value));
+  total = rows * cols;
+  steps = [];
+  due = 0;
+  setPaused(false);
+  enter("photo");
+  $("progress").value = 0;
+  say(`Cutting into ${total} pieces…`);
+  table.setPhoto(photo, rows, cols);
   worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
-  worker.onerror = () => show("The solver could not start in this browser.");
-  worker.onmessage = ({ data: r }) => {
-    worker.terminate();
-    if (r.error) return show(r.error);
-    show(`of the seams are right, in ${pieces} pieces of ${r.size} × ${r.size} pixels`, r);
-    runs = [{ ...r, label }, ...runs].slice(0, 20);
-    drawRuns();
+  worker.onmessage = ({ data }) => {
+    if (data.kind === "error") {
+      enter("idle");
+      say(data.message);
+    } else steps.push(data);
   };
-  worker.postMessage({ photo, rows, cols, rotate, seed });
+  worker.onerror = () => {
+    enter("idle");
+    say("The solver could not start in this browser.");
+  };
+  const { width, height } = photo;
+  const { data } = photo.getContext("2d").getImageData(0, 0, width, height);
+  const seed = Math.floor(Math.random() * 1e9);
+  worker.postMessage({ photo: { width, height, data }, rows, cols, rotate: $("rotate").checked, seed });
 }
 
-$("form").addEventListener("submit", (e) => { e.preventDefault(); run(); });
-$("photo").addEventListener("change", async () => {
-  const file = $("photo").files[0];
-  if (!file) return;
-  try {
-    photo = await read(file);
-    name = file.name;
-    run();
-  } catch {
-    show("That file could not be read as a photo.");
+function enter(next) {
+  stage = next;
+  clock = 0;
+}
+
+function advance(dt) {
+  clock += dt;
+  if (stage === "photo" && clock > SHOW_PHOTO && steps[0]?.kind === "cut") {
+    table.cut(steps.shift());
+    enter("cut");
+  } else if (stage === "cut" && clock > SHOW_CUT) {
+    table.scatter();
+    say(`${total} loose pieces`);
+    enter("pieces");
+  } else if (stage === "pieces" && clock > SHOW_PIECES) {
+    enter("solving");
+  } else if (stage === "solving") {
+    due = Math.min(due + dt * Math.max(3, total / SOLVE_TIME) * 2 ** $("speed").value, 50);
+    while (due >= 1 && steps.length && stage === "solving") {
+      due--;
+      show(steps.shift());
+    }
   }
+}
+
+function show(step) {
+  table.apply(step);
+  const joined = total - table.groups.size + 1;
+  $("progress").value = joined / total;
+  if (step.kind === "join") say(`Fixing the matches it is surest of. ${table.groups.size} parts left`);
+  if (step.kind === "fill") say(`Filling gaps with the best match left. ${table.groups.size - 1} to go`);
+  if (step.kind === "release") {
+    say("Keeping what is confirmed, letting go of the rest");
+    due = -Math.max(3, total / SOLVE_TIME); // a pause of about a second
+  }
+  if (step.kind === "done") {
+    const checks = `It compared ${(step.checks * 100).toFixed(1)}% of all edge pairs.`;
+    const seams = Math.floor(step.neighbours * 100);
+    say(step.neighbours === 1 ? `Solved, all ${total} pieces. ${checks}`
+      : `Done, ${seams}% of the seams right. Wrong ones are red. ${checks}`);
+    enter("done");
+  }
+}
+
+let last = performance.now();
+function tick(now) {
+  const dt = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  if (!paused) {
+    advance(dt);
+    table.frame(dt);
+  }
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+
+function setPaused(value) {
+  paused = value;
+  $("pause").textContent = paused ? "Continue" : "Pause";
+}
+
+// Camera: phones have a camera app that a file input can open. Elsewhere, a live view.
+let stream;
+async function take() {
+  if (matchMedia("(pointer: coarse)").matches) return $("camera").click();
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1920 } } });
+    $("video").srcObject = stream;
+    $("viewfinder").showModal();
+  } catch {
+    say("The camera is not available here. Choose a photo instead.");
+  }
+}
+function closeCamera() {
+  for (const track of stream?.getTracks() ?? []) track.stop();
+  $("viewfinder").close();
+}
+$("take").addEventListener("click", take);
+$("cancel").addEventListener("click", closeCamera);
+$("viewfinder").addEventListener("cancel", closeCamera);
+$("snap").addEventListener("click", () => {
+  const video = $("video");
+  if (!video.videoWidth) return; // no picture yet
+  const canvas = document.createElement("canvas");
+  canvas.width = video.videoWidth;
+  canvas.height = video.videoHeight;
+  canvas.getContext("2d").drawImage(video, 0, 0);
+  closeCamera();
+  canvas.toBlob(open, "image/png");
 });
 
-// Settings and past runs survive a republish of this page.
+for (const id of ["camera", "file"]) {
+  $(id).addEventListener("change", () => {
+    const [file] = $(id).files;
+    $(id).value = ""; // so the same file can be picked again
+    if (file) open(file);
+  });
+}
+$("choose").addEventListener("click", () => $("file").click());
+$("pause").addEventListener("click", () => setPaused(!paused));
+for (const [id, event] of [["again", "click"], ["count", "change"], ["rotate", "change"]]) {
+  $(id).addEventListener(event, begin);
+}
+$("form").addEventListener("submit", (e) => e.preventDefault());
+
+// Settings survive a republish of this page. The photo does not leave the device.
 const hot = window.claude?.hot;
-hot?.snapshot(() => ({ runs, rotate: $("rotate").checked, ...Object.fromEntries(FIELDS.map((f) => [f, $(f).value])) }));
+hot?.snapshot(() => ({ count: $("count").value, speed: $("speed").value, rotate: $("rotate").checked }));
 async function start(saved = {}) {
-  for (const f of FIELDS) if (saved[f]) $(f).value = saved[f];
+  if (saved.count) $("count").value = saved.count;
+  if (saved.speed) $("speed").value = saved.speed;
   if (saved.rotate !== undefined) $("rotate").checked = saved.rotate;
-  runs = saved.runs ?? [];
-  drawRuns();
   try {
-    const sample = await read(await (await fetch("./sample.jpg")).blob());
-    if (photo) return; // the viewer was quicker with their own
-    photo = sample;
-    run();
+    const sample = await (await fetch("./sample.jpg")).blob();
+    if (!photo) open(sample); // unless the viewer was quicker with their own
   } catch {
-    if (!photo) show("The sample did not load. Pick a photo to start.");
+    if (!photo) say("Take or choose a photo to start.");
   }
 }
 if (hot?.ready) hot.ready(start); else start(hot?.data);
