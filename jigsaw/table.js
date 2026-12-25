@@ -196,12 +196,12 @@ export class Table {
     if (!this.photo) return;
     if (!this.whole) this.makeRoom(0.25);
     const step = still.matches ? 1 : 1 - Math.exp(-dt * 7);
-    this.scale += (this.targetScale - this.scale) * step;
+    this.scale = towards(this.scale, this.targetScale, step);
     for (const p of this.inPlace ? [] : this.pieces) {
-      p.x += (p.group.x + p.cell[1] - p.x) * step;
-      p.y += (p.group.y + p.cell[0] - p.y) * step;
+      p.x = towards(p.x, p.group.x + p.cell[1], step);
+      p.y = towards(p.y, p.group.y + p.cell[0], step);
       const off = p.turns - p.angle;
-      p.angle += (off - 4 * Math.round(off / 4)) * step; // the short way round
+      p.angle = towards(p.angle, p.angle + off - 4 * Math.round(off / 4), step); // the short way
     }
     this.flashes = this.flashes.filter((f) => (f.age += dt) < FLASH);
     this.draw();
@@ -236,17 +236,27 @@ export class Table {
       context.stroke();
     };
     const ratio = devicePixelRatio || 1;
-    // Joined pieces overlap by a hair, or the table shines through between them.
-    const bleed = ratio / s;
+    // A piece that lies straight is drawn from whole pixel to whole pixel. So pieces that
+    // touch share an exact border: no table shining through, no overlap, no shifted pattern.
+    const ontoPixels = (p, turns) => {
+      if (p.angle % 1 !== 0) return onto(p, turns);
+      const x0 = Math.round(mx + (p.x - 0.5) * s);
+      const x1 = Math.round(mx + (p.x + 0.5) * s);
+      const y0 = Math.round(my + (p.y - 0.5) * s);
+      const y1 = Math.round(my + (p.y + 0.5) * s);
+      const [w, h] = [x1 - x0, y1 - y0];
+      const [cos, sin] = [[1, 0], [0, 1], [-1, 0], [0, -1]][((turns % 4) + 4) % 4];
+      const [along, across] = cos ? [w, h] : [h, w];
+      context.setTransform(
+        cos * along, sin * along, -sin * across, cos * across, (x0 + x1) / 2, (y0 + y1) / 2,
+      );
+    };
     for (const p of this.order ?? this.pieces) {
       const [row, col, turned] = this.truth[p.i];
-      onto(p, p.angle - turned);
+      ontoPixels(p, p.angle - turned);
       const { size } = this;
-      const [up, right, down, left] = [0, 1, 2, 3].map((side) =>
-        p.open[(side - turned + 4) % 4] ? 0.5 : 0.5 + bleed,
-      );
       const [sx, sy] = [this.left + col * size, this.top + row * size];
-      context.drawImage(photo, sx, sy, size, size, -left, -up, left + right, up + down);
+      context.drawImage(photo, sx, sy, size, size, -0.5, -0.5, 1, 1);
       context.strokeStyle = "rgb(16 34 58 / .75)";
       line(p, [0, 1, 2, 3].filter((side) => p.open[side]), ratio);
     }
@@ -258,6 +268,11 @@ export class Table {
     context.strokeStyle = "rgb(225 20 40)";
     for (const [edge] of this.wrong) line(this.pieces[edge >> 2], [edge % 4], 2 * ratio);
   }
+}
+
+/** Part of the way from a value to its goal, and all the way when nearly there. */
+function towards(value, goal, step) {
+  return Math.abs(goal - value) < 0.002 ? goal : value + (goal - value) * step;
 }
 
 // Corners of each side of a piece of width 1 around 0, 0
