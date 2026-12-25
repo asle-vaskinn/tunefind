@@ -27,3 +27,15 @@ Try a key change under noise with `E2E_TUNE=c-minor-to-d-major E2E_SNR=0 npm run
 (`E2E_SNR` is music-to-pink-noise in dB; `E2E_LEAD=0.3` adds a fast lead, 30 % off key),
 or your own recording with
 `E2E_WAV=song.wav E2E_KEY="A minor" npm run e2e`.
+
+## Jigsaw
+
+`jigsaw/` is separate from the app: it cuts a photo into square pieces, shuffles and turns them,
+and puts them back together from the colours along the edges. It reports numbers, not pictures.
+
+- `simulator.js` cuts, shuffles and grades.
+- `edges.js` holds the fit test (`fit`) and picks which edges are worth testing (`bestTwo`).
+- `solver.js` assembles.
+- `index.html` runs it in the browser: `npm run dev`, then open `/jigsaw/index.html`.
+
+`sample.jpg` is the CC0 coffee photo from scikit-image. `npm test` covers the jigsaw too.
